@@ -132,7 +132,7 @@ Host 入口以 `export async function apply(ctx)` 注册 projection：
 - `inject = ['sessionProjections']`；在 `apply` 开头 `await ctx.sessionProjections.register({...})`。
 - `register` 返回可等待的 handle；注册失败时 rejection 从 `apply` 传播，Cordis 将插件激活标记为失败，插件不保持激活状态。不能用同步 `try/catch` 捕获。
 - 插件卸载时由插件所在的 fiber 释放注册；`apply` 不自行保留异步资源或定时器。
-- Host 入口另外导出测试需要的纯函数（折叠辅助函数、路径解析/包含/平台比较函数），不依赖 Cordis。密钥签名为 `export const inject` 与 `export async function apply`，不额外导出默认对象。
+- Host 入口另外导出测试需要的纯函数（折叠辅助函数、路径解析/包含/平台比较函数），不依赖 Cordis。导出签名为 `export const inject` 与 `export async function apply`，不额外导出默认对象。
 
 注册失败或缺少 `sessionProjections` 时插件不激活，不影响 DSH 其他功能。测试中模拟 `sessionProjections.register` 返回 rejected Promise，断言 `await apply(ctx)` 被拒绝。
 
