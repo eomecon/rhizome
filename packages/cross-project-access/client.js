@@ -240,6 +240,61 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
 }
+.dsh-cpa-guide-entry {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 14px 20px;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsl-guide-entry-radius, 12px);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.dsh-cpa-guide-entry:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-cpa-guide-entry:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+.dsh-cpa-guide-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-cpa-guide-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.dsh-cpa-guide-title {
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dsh-cpa-guide-desc {
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .dsh-cpa-ide-root {
   pointer-events: auto;
   position: fixed;
@@ -3170,6 +3225,37 @@ window.__ModuleLoader__.load({
             project.name + ' — ' + abbreviatePath(project.root, snapshot.home)))))
     }
 
+    function ProjectFilesGuideCard(props) {
+      const { title, description, kind, openWorkspace, useTabInfo } = props
+      const info = typeof useTabInfo === 'function' ? useTabInfo() : null
+      const label = description === undefined ? title : title + ' ' + description
+      return h('button', {
+        type: 'button',
+        className: 'dsh-cpa-guide-entry',
+        'aria-label': label,
+        title,
+        onClick: () => {
+          const opened = typeof openWorkspace === 'function' ? openWorkspace() : false
+          if (opened === true) return
+          const tab = info && info.tab
+          if (tab && tab.actions && typeof tab.actions.openTab === 'function') {
+            try {
+              tab.actions.openTab(kind, { replaceTab: true })
+              if (typeof tab.actions.close === 'function') tab.actions.close()
+            } catch {
+              // The fallback is best-effort when the guide tab has already closed.
+            }
+          }
+        },
+      },
+        h('span', { className: 'dsh-cpa-guide-icon', 'aria-hidden': 'true' }, cpaIcon('workspace')),
+        h('span', { className: 'dsh-cpa-guide-text' },
+          h('span', { className: 'dsh-cpa-guide-title' }, title),
+          description === undefined
+            ? null
+            : h('span', { className: 'dsh-cpa-guide-desc' }, description)))
+    }
+
     function isWorkspaceRootRegistered(ctx, root) {
       const state = ctx.workspaces && ctx.workspaces.list ? ctx.workspaces.list.getSnapshot() : undefined
       const items = state && Array.isArray(state.items) ? state.items : []
@@ -3209,6 +3295,7 @@ window.__ModuleLoader__.load({
       SuppressionOverlay,
       ProjectFilesModalHost,
       ProjectFilesModal,
+      ProjectFilesGuideCard,
       FilesProjectSwitcher,
     }
 
@@ -3410,6 +3497,44 @@ window.__ModuleLoader__.load({
           projectFilesManager.open(sessionId, 'modal', root, title)
           return true
         }
+        const sessionRootInfo = (sessionId) => {
+          const sessionsState = ctx.sessions && ctx.sessions.list ? ctx.sessions.list.getSnapshot() : undefined
+          const projection = sessionsState && sessionsState.projectionsBySession
+            ? sessionsState.projectionsBySession[sessionId]
+            : undefined
+          const view = projection && projection.values ? projection.values.crossProjectAccess : undefined
+          const wsState = ctx.workspaces && ctx.workspaces.list ? ctx.workspaces.list.getSnapshot() : undefined
+          const items = wsState && Array.isArray(wsState.items) ? wsState.items : []
+          const workspace = items.find((item) =>
+            item && Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId))
+          let root
+          let title
+          if (view && typeof view.root === 'string' && view.root !== '') {
+            root = view.root
+            if (workspace && typeof workspace.title === 'string' && workspace.title !== '') {
+              title = workspace.title
+            } else if (Array.isArray(view.registered)) {
+              const registered = view.registered.find((item) =>
+                item && typeof item.root === 'string' && pathKey(item.root) === pathKey(root))
+              if (registered && typeof registered.title === 'string' && registered.title !== '') {
+                title = registered.title
+              }
+            }
+          } else if (workspace && typeof workspace.path === 'string' && workspace.path !== '') {
+            root = workspace.path
+            if (typeof workspace.title === 'string' && workspace.title !== '') title = workspace.title
+          }
+          if (root === undefined) return null
+          return {
+            root: treePath(root),
+            title: typeof title === 'string' && title !== '' ? title : baseName(root),
+          }
+        }
+        const openSessionWorkspace = (sessionId) => {
+          const info = sessionRootInfo(sessionId)
+          if (info === null) return false
+          return openProjectFiles(sessionId, info.root, info.title)
+        }
         const closeProjectFiles = () => {
           const current = modalStore.get()
           modalStore.set({ ...current, open: false })
@@ -3441,6 +3566,14 @@ window.__ModuleLoader__.load({
             openProjectFiles: (root, name) => openProjectFiles(sessionId, root, name),
           }),
         }, FilesProjectSwitcher))
+        ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register({
+          name: 'sidebar.right.tab.guide.entry',
+          key: '@deepseek-ai/dsh-client-ui-sidebar-files',
+          locale: NS,
+          inject: (sessionId) => ({
+            openWorkspace: () => openSessionWorkspace(sessionId),
+          }),
+        }, ProjectFilesGuideCard))
         ctx.effect(() => () => {
           for (const controller of controllers.values()) controller.dispose()
           controllers.clear()

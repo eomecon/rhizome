@@ -62,9 +62,11 @@ wait while the Host config form is still loading; manually clicking
 ## Project files
 
 Every project row has a **View files** icon action. The header of the built-in
-Files page gains a **Switch project** selector for the same projects. Both open
-a large IDE-style **Project files** dialog over the app, without creating a
-Session or changing the Session's workspace, working directory, or permissions.
+Files page gains a **Switch project** selector for the same projects. The
+built-in **Workspace files** guide card is also routed to the dialog for the
+Session's current workspace root. All three open a large IDE-style **Project
+files** dialog over the app, without creating a Session or changing the
+Session's workspace, working directory, or permissions.
 
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree

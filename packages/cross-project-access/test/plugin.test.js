@@ -2420,6 +2420,41 @@ test('sessionFileAddress encodes absolute session-scoped file paths', () => {
   )
 })
 
+test('ProjectFilesGuideCard opens the IDE modal and falls back to the built-in Files page', () => {
+  const opened = []
+  const tabs = []
+  const tab = { actions: { openTab: (...args) => tabs.push(args) } }
+  const props = {
+    title: '工作区文件',
+    description: '浏览文件',
+    kind: 'files',
+    useTabInfo: () => ({ tab }),
+    openWorkspace: () => { opened.push(true); return true },
+    t: tf,
+  }
+  const element = T.ProjectFilesGuideCard(props)
+  const button = findNodes(
+    element,
+    (node) => node.type === 'button' && node.props.className === 'dsh-cpa-guide-entry',
+  )[0]
+  assert.ok(button)
+  assert.equal(button.props['aria-label'], '工作区文件 浏览文件')
+  assert.equal(textOf(button).includes('工作区文件'), true)
+  button.props.onClick()
+  assert.deepEqual(opened, [true])
+  assert.deepEqual(tabs, [])
+
+  const fallback = T.ProjectFilesGuideCard({
+    ...props,
+    openWorkspace: () => false,
+  })
+  findNodes(
+    fallback,
+    (node) => node.type === 'button' && node.props.className === 'dsh-cpa-guide-entry',
+  )[0].props.onClick()
+  assert.deepEqual(tabs, [['files', { replaceTab: true }]])
+})
+
 test('project files manager loads roots, expands directories, refreshes, and reports failures', async () => {
   const tree = {
     '/b/repo': [{ name: 'src', type: 'directory' }, { name: 'a.txt', type: 'file' }],
@@ -2826,6 +2861,12 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
     const actionFace = actionReg.definition.inject('s1')
     assert.equal(typeof actionFace.openProjectFiles, 'function')
     assert.equal(typeof actionFace.useProjects, 'function')
+    const guideReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'sidebar.right.tab.guide.entry'
+      && entry.definition.key === '@deepseek-ai/dsh-client-ui-sidebar-files')
+    assert.ok(guideReg)
+    const guideFace = guideReg.definition.inject('s1')
+    assert.equal(typeof guideFace.openWorkspace, 'function')
 
     const rowReg = fixture.registrations.find((entry) =>
       entry.definition.name === 'conversation.session.panel.environment.row')
@@ -2871,6 +2912,9 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
     modalFace.close()
     assert.equal(modalFace.useModal((value) => value).open, false)
     assert.deepEqual(modalFace.useViewer('s1', (value) => value).tabs, [])
+    assert.equal(guideFace.openWorkspace(), true)
+    assert.equal(modalFace.useModal((value) => value).open, true)
+    assert.equal(modalFace.useModal((value) => value).root, '/a/proj')
   } finally {
     for (const effect of fixture.effects) {
       if (effect.cleanup) effect.cleanup()
