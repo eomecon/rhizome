@@ -914,3 +914,170 @@ test('controller skips reclassification when inputs are unchanged', async () => 
   assert.equal(controller.store.get().phase, 'ready')
   controller.dispose()
 })
+
+const tf = (key, params) => {
+  if (key === 'other.label') return key + ':' + params.count
+  if (key === 'fold.more') return key + ':' + params.count
+  if (key === 'dialog.description') return key + ':' + params.name + ':' + params.path
+  return key
+}
+
+function textOf(node) {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (!node || typeof node !== 'object') return ''
+  if (Array.isArray(node)) return node.map(textOf).join(' ')
+  return (node.children || []).map(textOf).join(' ')
+}
+
+function findNodes(node, predicate, out = []) {
+  if (!node || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    for (const child of node) findNodes(child, predicate, out)
+    return out
+  }
+  if (predicate(node)) out.push(node)
+  for (const child of node.children || []) findNodes(child, predicate, out)
+  return out
+}
+
+function renderEnvironment(snapshot, overrides = {}) {
+  const calls = { fold: [], expanded: [], registered: [] }
+  const props = {
+    useCross: (selector) => (typeof selector === 'function' ? selector(snapshot) : snapshot),
+    ensure() {},
+    attach() {},
+    detach() {},
+    setExpanded(value) { calls.expanded.push(value) },
+    openRegister(root, name) { calls.registered.push({ root, name }) },
+    t: tf,
+    renderFactorySlot(name, factoryProps) {
+      calls.fold.push({ slot: name, props: factoryProps })
+      return { type: 'fold', slot: name, props: factoryProps }
+    },
+    ...overrides,
+  }
+  return { element: T.EnvironmentRow(props), calls }
+}
+
+test('buildRows produces workspace, git, and other rows with abbreviated paths', () => {
+  const snapshot = {
+    registered: [{ workspaceId: 'w', title: 'Lib', root: '/home/u/lib', access: 'read' }],
+    git: [{ root: '/b/repo', name: 'repo', access: 'write' }],
+    other: ['/c/x', '/c/y', '/c/z', '/c/q'],
+    truncated: false,
+    remoteSkipped: false,
+    canRegister: true,
+    expanded: false,
+    home: '/home/u',
+  }
+  const rows = T.buildRows(snapshot, tf, snapshot.home)
+  assert.deepEqual(rows.map((row) => [row.kind, row.title]), [
+    ['workspace', 'Lib'],
+    ['git', 'repo'],
+    ['other', 'other.label:4'],
+  ])
+  assert.equal(rows[0].detail, '~/lib')
+  assert.equal(rows[1].access, 'write')
+  assert.equal(rows[2].detail, '/c/x, /c/y, /c/z')
+  assert.deepEqual(rows[2].fullPaths, ['/c/x', '/c/y', '/c/z', '/c/q'])
+})
+
+test('EnvironmentRow renders nothing while idle or unavailable and when empty', () => {
+  const base = {
+    phase: 'idle', registered: [], git: [], other: [],
+    truncated: false, remoteSkipped: false, canRegister: false, expanded: false,
+  }
+  assert.equal(renderEnvironment(base).element, null)
+  assert.equal(renderEnvironment({ ...base, phase: 'unavailable' }).element, null)
+  assert.equal(renderEnvironment({ ...base, phase: 'ready' }).element, null)
+})
+
+function registeredEntries(count) {
+  return Array.from({ length: count }, (_, index) => ({
+    workspaceId: 'w' + index,
+    title: 'W' + index,
+    root: '/p' + index,
+    access: 'read',
+  }))
+}
+
+test('EnvironmentRow folds at seven rows and leaves six rows unfolded', () => {
+  const base = {
+    phase: 'ready', git: [], other: [], truncated: false, remoteSkipped: false,
+    canRegister: false, expanded: false, home: '/home/u',
+  }
+  const six = renderEnvironment({ ...base, registered: registeredEntries(6) })
+  const sixRows = findNodes(six.element, (node) => node.props && node.props['data-session-panel-row'] === '')
+  assert.equal(sixRows.length, 6)
+  assert.equal(six.calls.fold.length, 0)
+
+  const seven = renderEnvironment({ ...base, registered: registeredEntries(7) })
+  const sevenRows = findNodes(seven.element, (node) => node.props && node.props['data-session-panel-row'] === '')
+  assert.equal(sevenRows.length, 5)
+  assert.equal(seven.calls.fold.length, 1)
+  assert.equal(seven.calls.fold[0].slot, 'conversation.session.panel.fold')
+  assert.equal(seven.calls.fold[0].props.label, 'fold.more:2')
+  assert.equal(seven.calls.fold[0].props.expanded, false)
+  seven.calls.fold[0].props.onToggle()
+  assert.deepEqual(seven.calls.expanded, [true])
+
+  const expanded = renderEnvironment({ ...base, expanded: true, registered: registeredEntries(7) })
+  const expandedRows = findNodes(expanded.element, (node) => node.props && node.props['data-session-panel-row'] === '')
+  assert.equal(expandedRows.length, 7)
+  assert.equal(expanded.calls.fold[0].props.label, 'fold.less')
+  assert.equal(expanded.calls.fold[0].props.expanded, true)
+})
+
+test('EnvironmentRow renders access labels, tooltip, register button, other paths, and notes', () => {
+  const snapshot = {
+    phase: 'ready',
+    registered: [{ workspaceId: 'w', title: 'Lib', root: '/home/u/lib', access: 'read' }],
+    git: [{ root: '/b/repo', name: 'repo', access: 'write' }],
+    other: ['/c/x', '/c/y', '/c/z', '/c/q'],
+    truncated: true,
+    remoteSkipped: true,
+    canRegister: true,
+    expanded: false,
+    home: '/home/u',
+  }
+  const { element, calls } = renderEnvironment(snapshot)
+  const rows = findNodes(element, (node) => node.props && node.props['data-session-panel-row'] === '')
+  assert.equal(rows.length, 5)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-name').length, 3)
+  assert.match(textOf(element), /access\.read/)
+  assert.match(textOf(element), /access\.write/)
+  assert.match(textOf(element), /other\.label:4/)
+  assert.match(textOf(element), /note\.truncated/)
+  assert.match(textOf(element), /note\.remoteSkipped/)
+  const titled = findNodes(element, (node) => node.props && typeof node.props.title === 'string')
+  assert.ok(titled.some((node) => node.props.title === 'attempt.tip\n/home/u/lib'))
+  assert.ok(titled.some((node) => node.props.title === 'attempt.tip\n/c/x\n/c/y\n/c/z\n/c/q'))
+  const registerButtons = findNodes(element, (node) => node.type === 'button' && textOf(node) === 'action.register')
+  assert.equal(registerButtons.length, 1)
+  registerButtons[0].props.onClick()
+  assert.deepEqual(calls.registered, [{ root: '/b/repo', name: 'repo' }])
+
+  const hiddenButton = renderEnvironment({ ...snapshot, canRegister: false })
+  const hiddenButtons = findNodes(hiddenButton.element, (node) => node.type === 'button' && textOf(node) === 'action.register')
+  assert.equal(hiddenButtons.length, 0)
+})
+
+test('RegistrationOverlay renders the dialog and cancel records the prompt', () => {
+  const storage = memoryStorage()
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  const pm = T.createPromptManager({
+    storage, t: tf, getRemote: () => remote, isOverlayAvailable: () => true, isRegistered: () => false,
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  const element = T.RegistrationOverlay({ dialog: pm.store, confirm: pm.confirm, cancel: pm.cancel, t: tf })
+  const dialog = findNodes(element, (node) => node.props && node.props.role === 'dialog')[0]
+  assert.ok(dialog)
+  assert.match(textOf(element), /dialog\.title/)
+  assert.match(textOf(element), /dialog\.description/)
+  assert.match(textOf(element), /\/b\/repo/)
+  const cancelButton = findNodes(element, (node) => node.type === 'button' && textOf(node) === 'dialog.cancel')[0]
+  cancelButton.props.onClick()
+  assert.equal(pm.store.get().current, null)
+  assert.deepEqual(T.readPrompted(storage), ['s1\0/b/repo'])
+  assert.equal(T.RegistrationOverlay({ dialog: pm.store, confirm: pm.confirm, cancel: pm.cancel, t: tf }), null)
+})

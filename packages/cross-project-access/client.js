@@ -52,6 +52,110 @@ window.__ModuleLoader__.load({
       'error.unavailable': 'Workspace registration is currently unavailable.',
     }
 
+    const CSS = `
+.dsh-cpa-place {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.dsh-cpa-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsh-cpa-path {
+  min-width: 4em;
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--ds-font-family-code);
+}
+.dsh-cpa-path::before { content: "·" / ""; padding: 0 4px; }
+.dsh-cpa-badge { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+.dsh-cpa-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+.dsh-cpa-access { color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+.dsh-cpa-action {
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  padding: 0 2px;
+}
+.dsh-cpa-action:hover { text-decoration: underline; }
+.dsh-cpa-note { color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+.dsh-cpa-root {
+  pointer-events: auto;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(24px, var(--dsh-frame-overlay-top, 24px)) 24px;
+}
+.dsh-cpa-mask {
+  position: absolute;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0;
+  backdrop-filter: var(--dsw-mask-blur);
+  pointer-events: none;
+}
+.dsh-cpa-mask::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-1);
+}
+.dsh-cpa-dialog {
+  box-sizing: border-box;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(420px, 100%);
+  max-height: 100%;
+  padding: 22px 24px;
+  overflow: hidden;
+  border-radius: var(--dsw-radius-panel);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-elevation-prominent);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-cpa-dialog:focus { outline: none; }
+.dsh-cpa-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
+.dsh-cpa-desc { margin: 0; font-size: 14px; line-height: 22px; }
+.dsh-cpa-error { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 13px; line-height: 20px; }
+.dsh-cpa-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.dsh-cpa-btn {
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  padding: 6px 14px;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3);
+}
+.dsh-cpa-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-cpa-btn:disabled { cursor: not-allowed; opacity: 0.4; }
+.dsh-cpa-primary {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+  box-shadow: none;
+}
+.dsh-cpa-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+`
+
     function createStore(initial) {
       let value = initial
       const listeners = new Set()
@@ -1024,6 +1128,200 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function buildRows(snapshot, t, home) {
+      const rows = []
+      for (const item of snapshot.registered || []) {
+        if (!item || typeof item.root !== 'string') continue
+        rows.push({
+          kind: 'workspace',
+          key: 'workspace:' + item.workspaceId,
+          title: item.title,
+          detail: abbreviatePath(item.root, home),
+          rawPath: item.root,
+          access: item.access,
+        })
+      }
+      for (const item of snapshot.git || []) {
+        if (!item || typeof item.root !== 'string') continue
+        rows.push({
+          kind: 'git',
+          key: 'git:' + pathKey(item.root),
+          title: item.name,
+          detail: abbreviatePath(item.root, home),
+          rawPath: item.root,
+          access: item.access,
+        })
+      }
+      const other = Array.isArray(snapshot.other) ? snapshot.other : []
+      if (other.length > 0) {
+        rows.push({
+          kind: 'other',
+          key: 'other',
+          title: t('other.label', { count: other.length }),
+          detail: other.slice(0, 3).map((item) => abbreviatePath(item, home)).join(', '),
+          fullPaths: other.slice(),
+          access: null,
+        })
+      }
+      return rows
+    }
+
+    function cpaIcon(kind) {
+      const common = {
+        width: 16,
+        height: 16,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      }
+      if (kind === 'git') {
+        return h('svg', common, h('path', { d: 'M5 3v6a2 2 0 0 0 2 2h2M5 3l2 2M5 3L3 5M9 9l2 2M9 9l2-2' }))
+      }
+      return h('svg', common, h('path', { d: 'M2 4h4l1.2 1.5H14v6.5H2z' }))
+    }
+
+    function renderNote(key, text) {
+      return h('div', { key: key, 'data-session-panel-row': '' },
+        h('span', { 'data-row-part': 'body' },
+          h('span', { 'data-row-part': 'content' },
+            h('span', { className: 'dsh-cpa-note' }, text))))
+    }
+
+    function renderRow(row, options) {
+      const { t, canRegister, openRegister } = options
+      const tipLines = [t('attempt.tip')]
+      if (Array.isArray(row.fullPaths)) tipLines.push(...row.fullPaths)
+      else if (typeof row.rawPath === 'string') tipLines.push(row.rawPath)
+      const title = tipLines.join('\n')
+      const trailing = []
+      if (row.kind !== 'other') {
+        trailing.push(h('span', { key: 'access', className: 'dsh-cpa-access' },
+          row.access === 'write' ? t('access.write') : t('access.read')))
+      }
+      if (row.kind === 'git' && canRegister) {
+        trailing.push(h('button', {
+          key: 'register',
+          type: 'button',
+          className: 'dsh-cpa-action',
+          onClick: () => openRegister(row.rawPath, row.title),
+        }, t('action.register')))
+      }
+      const children = [
+        h('span', { key: 'body', 'data-row-part': 'body' },
+          h('span', { key: 'icon', 'data-row-part': 'icon', 'aria-hidden': 'true' }, cpaIcon(row.kind)),
+          h('span', { key: 'content', 'data-row-part': 'content' },
+            h('span', { className: 'dsh-cpa-place', title },
+              h('span', { className: 'dsh-cpa-name' }, row.title),
+              row.detail !== '' ? h('span', { className: 'dsh-cpa-path' }, row.detail) : null,
+              row.kind === 'git' ? h('span', { className: 'dsh-cpa-badge' }, t('git.unregistered')) : null))),
+      ]
+      if (trailing.length > 0) {
+        children.push(h('span', { key: 'trailing', 'data-row-part': 'trailing', className: 'dsh-cpa-trailing' }, ...trailing))
+      }
+      return h('div', { key: row.key, 'data-session-panel-row': '' }, ...children)
+    }
+
+    function EnvironmentRow(props) {
+      const { useCross, ensure, attach, detach, setExpanded, openRegister, t, renderFactorySlot } = props
+      const snapshot = useCross((value) => value)
+      ensure()
+      React.useEffect(() => {
+        attach()
+        return () => detach()
+      }, [])
+      if (snapshot.phase === 'idle' || snapshot.phase === 'unavailable') return null
+      const rows = buildRows(snapshot, t, snapshot.home)
+      if (rows.length === 0 && !snapshot.remoteSkipped && !snapshot.truncated) return null
+      const fold = rows.length >= 7
+      const visible = fold && !snapshot.expanded ? rows.slice(0, 5) : rows
+      const children = [h('style', { key: 'style' }, CSS)]
+      for (const row of visible) {
+        children.push(renderRow(row, { t, canRegister: snapshot.canRegister, openRegister }))
+      }
+      if (fold) {
+        children.push(renderFactorySlot('conversation.session.panel.fold', {
+          expanded: !!snapshot.expanded,
+          label: snapshot.expanded ? t('fold.less') : t('fold.more', { count: rows.length - 5 }),
+          name: t('fold.name'),
+          onToggle: () => setExpanded(!snapshot.expanded),
+        }))
+      }
+      if (snapshot.truncated) children.push(renderNote('truncated', t('note.truncated')))
+      if (snapshot.remoteSkipped) children.push(renderNote('remote-skipped', t('note.remoteSkipped')))
+      return h(React.Fragment, null, ...children)
+    }
+
+    function RegistrationOverlay(props) {
+      const { dialog, confirm, cancel, t } = props
+      const state = useStore(dialog)
+      const current = state.current
+      const dialogRef = React.useRef(null)
+      const previousFocus = React.useRef(null)
+      const currentKey = current ? current.sessionId + '\0' + current.root : null
+      React.useEffect(() => {
+        if (current === null) return
+        const doc = typeof document !== 'undefined' ? document : undefined
+        previousFocus.current = doc ? doc.activeElement : null
+        if (dialogRef.current && typeof dialogRef.current.focus === 'function') dialogRef.current.focus()
+        return () => {
+          const previous = previousFocus.current
+          if (previous && typeof previous.focus === 'function') previous.focus()
+        }
+      }, [currentKey])
+      React.useEffect(() => {
+        if (current === null || typeof document === 'undefined') return
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape' && current.busy !== true) {
+            event.preventDefault()
+            cancel()
+          }
+        }
+        document.addEventListener('keydown', onKeyDown)
+        return () => document.removeEventListener('keydown', onKeyDown)
+      }, [currentKey, current ? current.busy : false, cancel])
+      if (current === null) return null
+      return h(React.Fragment, null,
+        h('style', { key: 'style' }, CSS),
+        h('div', {
+          key: 'overlay',
+          className: 'dsh-cpa-root',
+          onMouseDown: (event) => {
+            if (event.target === event.currentTarget && current.busy !== true) cancel()
+          },
+        },
+          h('div', { key: 'mask', className: 'dsh-cpa-mask', 'aria-hidden': 'true' }),
+          h('div', {
+            key: 'dialog',
+            className: 'dsh-cpa-dialog',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-labelledby': 'dsh-cpa-dialog-title',
+            tabIndex: -1,
+            ref: dialogRef,
+          },
+            h('h2', { id: 'dsh-cpa-dialog-title', className: 'dsh-cpa-title' }, t('dialog.title')),
+            h('p', { className: 'dsh-cpa-desc' },
+              t('dialog.description', { name: current.name, path: current.root })),
+            current.error ? h('p', { className: 'dsh-cpa-error', role: 'alert' }, current.error) : null,
+            h('div', { className: 'dsh-cpa-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-cpa-btn',
+                disabled: current.busy === true,
+                onClick: cancel,
+              }, t('dialog.cancel')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-cpa-btn dsh-cpa-primary',
+                disabled: current.busy === true,
+                onClick: confirm,
+              }, current.busy === true ? t('dialog.busy') : t('dialog.confirm'))))))
+    }
+
     const __testing = {
       normalizeAbsolute,
       parentOf,
@@ -1041,6 +1339,9 @@ window.__ModuleLoader__.load({
       rememberPrompt,
       createPromptManager,
       createSessionController,
+      buildRows,
+      EnvironmentRow,
+      RegistrationOverlay,
     }
 
     return {
