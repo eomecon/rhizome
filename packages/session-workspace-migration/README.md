@@ -2,6 +2,20 @@
 
 Moves a DSH session's committed history into another registered workspace.
 
+## Install
+
+From npm:
+
+```sh
+dsh plugin --profile web add dsh-session-workspace-migration
+```
+
+From this monorepo:
+
+```sh
+dsh plugin --profile web add ./packages/session-workspace-migration
+```
+
 ## Usage
 
 Open the **...** menu (or the context menu) on an ordinary session row and choose **Move to another workspace**. Select a target workspace in the dialog and confirm. The plugin creates a new session in the target workspace with the full history, attaches it there, archives the original session, and opens the new session.

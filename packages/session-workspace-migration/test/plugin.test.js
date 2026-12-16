@@ -220,7 +220,7 @@ test('client registers overlay and session menu contribution', async () => {
     },
   }
   await import(pathToFileURL(new URL('client.js', root).pathname).href + '?test=1')
-  assert.equal(registration.id, '@local/dsh-session-workspace-migration')
+  assert.equal(registration.id, 'dsh-session-workspace-migration')
   const React = {
     createElement() { return null },
     Fragment: 'fragment',

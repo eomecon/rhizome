@@ -1,3 +1,3 @@
 - insert:
     - id: session-workspace-migration
-      name: '@local/dsh-session-workspace-migration'
+      name: 'dsh-session-workspace-migration'

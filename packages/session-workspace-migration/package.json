@@ -1,9 +1,26 @@
 {
-  "name": "@local/dsh-session-workspace-migration",
+  "name": "dsh-session-workspace-migration",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
   "description": "Move a DSH session's complete history into another workspace from the session row menu.",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "session",
+    "workspace",
+    "migration"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eomecon/rhizome.git",
+    "directory": "packages/session-workspace-migration"
+  },
+  "bugs": {
+    "url": "https://github.com/eomecon/rhizome/issues"
+  },
+  "homepage": "https://github.com/eomecon/rhizome#readme",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
