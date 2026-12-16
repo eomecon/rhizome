@@ -617,6 +617,395 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function createSessionController(ctx, sessionId, promptManager) {
+      const store = createStore({
+        phase: 'idle',
+        registered: [],
+        git: [],
+        other: [],
+        truncated: false,
+        remoteSkipped: false,
+        canRegister: false,
+        expanded: false,
+        home: currentHome(),
+      })
+      let started = false
+      let disposed = false
+      let mountedCount = 0
+      let generation = 0
+      let activeAbort = null
+      let refreshCalled = false
+      let refreshInFlight = false
+      let refreshSettled = false
+      let lastKey = null
+      let promptAllowed = false
+      let pickerUnavailable = false
+      let lastReadySnapshot = null
+      let expanded = false
+      const cleanups = []
+
+      function currentHome() {
+        const home = ctx.remote && ctx.remote.$host ? ctx.remote.$host.home : undefined
+        return typeof home === 'string' ? home : undefined
+      }
+
+      function canRegisterNow() {
+        return promptManager !== null && promptManager !== undefined
+          && typeof promptManager.canPrompt === 'function'
+          && promptManager.canPrompt() === true
+      }
+
+      function publish(patch) {
+        store.set({ ...store.get(), ...patch, expanded, home: currentHome() })
+      }
+
+      function cancelActive() {
+        generation += 1
+        if (activeAbort !== null) {
+          activeAbort.abort()
+          activeAbort = null
+        }
+      }
+
+      function publishEmpty(phase) {
+        cancelActive()
+        lastKey = null
+        promptAllowed = false
+        publish({
+          phase,
+          registered: [],
+          git: [],
+          other: [],
+          truncated: false,
+          remoteSkipped: false,
+          canRegister: false,
+        })
+      }
+
+      function dedupePaths(pending) {
+        const seen = new Set()
+        const paths = []
+        for (const entry of pending) {
+          const key = pathKey(entry.path)
+          if (seen.has(key)) continue
+          seen.add(key)
+          paths.push(entry.path)
+        }
+        return paths
+      }
+
+      function offerPrompts() {
+        if (disposed || mountedCount <= 0 || !promptAllowed) return
+        const snapshot = store.get()
+        if (snapshot.phase !== 'ready') return
+        if (!promptManager || typeof promptManager.enqueue !== 'function') return
+        for (const entry of snapshot.git) promptManager.enqueue(sessionId, entry.root, entry.name)
+        if (typeof promptManager.resume === 'function') promptManager.resume()
+      }
+
+      function finish(gen, patch) {
+        if (disposed || gen !== generation) return
+        publish(patch)
+        if (patch.phase === 'ready') {
+          const current = store.get()
+          lastReadySnapshot = {
+            registered: current.registered,
+            git: current.git,
+            other: current.other,
+            truncated: current.truncated,
+            remoteSkipped: current.remoteSkipped,
+          }
+        }
+        offerPrompts()
+      }
+
+      function startClassification(view, items) {
+        cancelActive()
+        const generationAtStart = generation
+        const abort = new AbortController()
+        activeAbort = abort
+        const currentWorkspace = items.find((workspace) =>
+          Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId))
+        const split = splitByWorkspace(
+          view.accesses,
+          items,
+          currentWorkspace ? currentWorkspace.workspaceId : undefined,
+        )
+        promptAllowed = true
+        publish({
+          phase: 'classifying',
+          registered: split.registered,
+          git: [],
+          other: [],
+          truncated: view.truncated === true,
+          remoteSkipped: view.remoteSkipped === true,
+          canRegister: canRegisterNow(),
+        })
+        const picker = typeof ctx.get === 'function' ? ctx.get('remote.directoryPicker') : undefined
+        if (pickerUnavailable || !picker || typeof picker.list !== 'function') {
+          finish(generationAtStart, {
+            phase: 'degraded',
+            registered: split.registered,
+            git: [],
+            other: dedupePaths(split.pending),
+            truncated: view.truncated === true,
+            remoteSkipped: view.remoteSkipped === true,
+            canRegister: canRegisterNow(),
+          })
+          return
+        }
+        const files = typeof ctx.get === 'function' ? ctx.get('remote.workspaceFiles') : undefined
+        const trackedPicker = {
+          list(candidate, requestSignal) {
+            let pending
+            try {
+              pending = Promise.resolve(picker.list(candidate, requestSignal))
+            } catch (error) {
+              pending = Promise.reject(error)
+            }
+            return pending.then(
+              (result) => {
+                if (result && result.ok !== true && result.error
+                  && result.error.code === 'directory-picker/unavailable') {
+                  pickerUnavailable = true
+                }
+                return result
+              },
+              (error) => {
+                if (error && error.code === 'directory-picker/unavailable') pickerUnavailable = true
+                throw error
+              },
+            )
+          },
+        }
+        resolvePending(split.pending, {
+          picker: trackedPicker,
+          files: files && typeof files.stat === 'function' ? files : undefined,
+          sessionId,
+          signal: abort.signal,
+          excludeRoot: view.root,
+        }).then((result) => {
+          if (disposed || generationAtStart !== generation) return
+          activeAbort = null
+          finish(generationAtStart, {
+            phase: result.degraded ? 'degraded' : 'ready',
+            registered: split.registered,
+            git: result.degraded ? [] : result.git,
+            other: result.other,
+            truncated: view.truncated === true,
+            remoteSkipped: view.remoteSkipped === true,
+            canRegister: canRegisterNow(),
+          })
+        }).catch((error) => {
+          if (disposed || generationAtStart !== generation) return
+          if (error && error.name === 'AbortError') return
+          activeAbort = null
+          finish(generationAtStart, {
+            phase: 'ready',
+            registered: split.registered,
+            git: [],
+            other: dedupePaths(split.pending),
+            truncated: view.truncated === true,
+            remoteSkipped: view.remoteSkipped === true,
+            canRegister: canRegisterNow(),
+          })
+        })
+      }
+
+      function evaluate() {
+        if (disposed) return
+        const sessionsState = ctx.sessions && ctx.sessions.list ? ctx.sessions.list.getSnapshot() : undefined
+        const wsState = ctx.workspaces && ctx.workspaces.list ? ctx.workspaces.list.getSnapshot() : undefined
+        const projection = sessionsState && sessionsState.projectionsBySession
+          ? sessionsState.projectionsBySession[sessionId]
+          : undefined
+        const projectionState = projection ? projection.state : undefined
+        const view = projection && projection.values ? projection.values.crossProjectAccess : undefined
+        const usableView = view !== null && typeof view === 'object' && !Array.isArray(view)
+        if (projectionState === 'error' || projectionState === 'migration-required') {
+          publishEmpty('unavailable')
+          return
+        }
+        if (projectionState === 'loading' && !refreshCalled) {
+          refreshCalled = true
+          refreshInFlight = true
+          refreshSettled = false
+          let pending
+          try {
+            pending = Promise.resolve(ctx.sessions.refreshProjections(sessionId))
+          } catch (error) {
+            pending = Promise.reject(error)
+          }
+          pending.then(
+            () => { refreshInFlight = false; refreshSettled = true; evaluate() },
+            () => { refreshInFlight = false; refreshSettled = true; evaluate() },
+          )
+          if (!usableView) {
+            publishEmpty('idle')
+            return
+          }
+        }
+        if (!usableView) {
+          if (!refreshCalled) {
+            refreshCalled = true
+            refreshInFlight = true
+            refreshSettled = false
+            publishEmpty('idle')
+            let pending
+            try {
+              pending = Promise.resolve(ctx.sessions.refreshProjections(sessionId))
+            } catch (error) {
+              pending = Promise.reject(error)
+            }
+            pending.then(
+              () => { refreshInFlight = false; refreshSettled = true; evaluate() },
+              () => { refreshInFlight = false; refreshSettled = true; evaluate() },
+            )
+            return
+          }
+          if (refreshInFlight) {
+            publishEmpty('idle')
+            return
+          }
+          if (refreshSettled) {
+            publishEmpty('unavailable')
+            return
+          }
+          publishEmpty('idle')
+          return
+        }
+        const workspacePhase = wsState ? wsState.phase : undefined
+        const workspaceError = wsState ? wsState.state === 'error' : false
+        if (workspacePhase !== 'ready') {
+          if (workspaceError) publishEmpty('unavailable')
+          else publishEmpty('idle')
+          return
+        }
+        if (workspaceError) {
+          cancelActive()
+          lastKey = null
+          promptAllowed = false
+          if (lastReadySnapshot !== null) {
+            publish({
+              phase: 'ready',
+              registered: lastReadySnapshot.registered,
+              git: lastReadySnapshot.git,
+              other: lastReadySnapshot.other,
+              truncated: lastReadySnapshot.truncated,
+              remoteSkipped: lastReadySnapshot.remoteSkipped,
+              canRegister: false,
+            })
+          } else {
+            publish({
+              phase: 'unavailable',
+              registered: [],
+              git: [],
+              other: [],
+              truncated: false,
+              remoteSkipped: false,
+              canRegister: false,
+            })
+          }
+          return
+        }
+        const items = wsState && Array.isArray(wsState.items) ? wsState.items : []
+        const home = currentHome()
+        let key
+        try {
+          key = JSON.stringify({
+            view,
+            workspaces: items.map((workspace) => ({
+              id: workspace.workspaceId,
+              title: workspace.title,
+              path: workspace.path,
+              sessions: workspace.sessionIds,
+            })),
+          })
+        } catch {
+          key = null
+        }
+        if (lastKey !== null && key === lastKey) {
+          const canRegister = canRegisterNow()
+          if (store.get().home !== home || store.get().canRegister !== canRegister) publish({ canRegister })
+          offerPrompts()
+          return
+        }
+        lastKey = key
+        startClassification(view, items)
+      }
+
+      function ensure() {
+        if (started || disposed) return
+        started = true
+        const offSessions = ctx.sessions.list.subscribe(() => evaluate())
+        const offWorkspaces = ctx.workspaces.list.subscribe(() => evaluate())
+        const offReset = typeof ctx.on === 'function'
+          ? ctx.on('connection/reset', () => evaluate())
+          : () => {}
+        cleanups.push(offSessions, offWorkspaces, offReset)
+        evaluate()
+      }
+
+      function attach() {
+        if (disposed) return
+        mountedCount += 1
+        ensure()
+        offerPrompts()
+      }
+
+      function detach() {
+        if (mountedCount > 0) mountedCount -= 1
+      }
+
+      function setExpanded(value) {
+        if (disposed) return
+        expanded = value === true
+        publish({})
+      }
+
+      function openRegister(root, name) {
+        if (disposed) return
+        if (promptManager && typeof promptManager.openForce === 'function') {
+          promptManager.openForce(sessionId, root, name)
+        }
+      }
+
+      function dispose() {
+        if (disposed) return
+        disposed = true
+        mountedCount = 0
+        cancelActive()
+        for (const cleanup of cleanups) {
+          try {
+            if (typeof cleanup === 'function') cleanup()
+          } catch {
+            // Disposal continues even if one unsubscribe throws.
+          }
+        }
+        cleanups.length = 0
+      }
+
+      function face() {
+        return {
+          useCross(selector) {
+            return useStore(store, selector)
+          },
+          ensure,
+          attach,
+          detach,
+          setExpanded,
+          openRegister,
+          isMounted,
+        }
+      }
+
+      function isMounted() {
+        return mountedCount > 0
+      }
+
+      return { store, ensure, attach, detach, setExpanded, openRegister, dispose, evaluate, face, isMounted }
+    }
+
     const __testing = {
       normalizeAbsolute,
       parentOf,
@@ -633,6 +1022,7 @@ window.__ModuleLoader__.load({
       writePrompted,
       rememberPrompt,
       createPromptManager,
+      createSessionController,
     }
 
     return {
