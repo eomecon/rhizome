@@ -145,12 +145,10 @@ Client 不对会话事件做任何折叠，只读取 `ctx.sessions.list` 快照�
 Client 入口返回 `{ inject, apply }`：
 
 - **必需服务**：`slots`、`locale`、`sessions`、`workspaces`、`remote`。Cordis 在缺少任一必需服务时不激活插件。
-- **可选能力**（通过 `ctx.get` 在运行时探测，缺失时降级）：
-  - `remote.directoryPicker` 及其 `list` 方法；
-  - `remote.workspaceFiles` 及其 `stat` 方法；
-  - `remote.workspace` 及其 `create` 方法；
-  - `ctx.remote.$host.home`（仅用于路径缩写，可为 `undefined`）；
-  - `shell.overlay` 槽位（用于注册确认窗）。
+- **可选能力**（缺失时降级）：
+  - `remote.directoryPicker` 及其 `list` 方法、`remote.workspaceFiles` 及其 `stat` 方法、`remote.workspace` 及其 `create` 方法：它们是 `remote` 服务下按需出现的命名空间，通过 `ctx.get(...)` 探测；缺失或调用返回能力错误时按 5.5 处理。
+  - `ctx.remote.$host.home`：是必需 `remote` 服务上的普通属性，不是 Cordis 服务，首个连接帧到达前为 `undefined`；其变化通过订阅 `connection/reset`（见 5.4）重新发布到界面。
+  - `shell.overlay`：是槽位声明，不是 Cordis 服务，不能用 `ctx.get('shell.overlay')` 探测。覆盖层通过 `ctx.slots.inject('shell.overlay', () => ...)` 注册；该注册回调执行（或 `ctx.slots.spec('shell.overlay') !== undefined`）即视为可用；槽位声明不存在时回调不执行，视为不可用。
 - `sessions`、`workspaces` 的快照通过 `ctx.effect` 订阅；订阅句柄随插件卸载释放。
 
 ### 5.2 路径匹配工具
@@ -183,7 +181,7 @@ Client 入口返回 `{ inject, apply }`：
    - 找到 git 根后，归入未注册 git 项目：名称为 git 根最后一段目录名，合并访问级别。
    - 两者都未找到的路径归入“其他外部路径”，按首次出现顺序保留，最多保留 100 条不同路径。
 2. 结果由三组有序条目组成：已注册工作区（按首次命中顺序）、未注册 git 项目（按首次命中顺序）、其他外部路径。条目不记录路径数量。
-3. 目录列表和 `stat` 结果按“候选目录”缓存于当前分类代数内；输入变化或会话控制器销毁时全部失效。并发请求上限为 4；每次分类带递增代数，过期的异步结果丢弃。
+3. 目录列表和 `stat` 结果按“候选目录”缓存于当前分类代数内；输入变化或会话控制器销毁时全部失效。并发请求上限为 4；每次分类带递增代数，过期的异步结果丢弃。首版接受每次输入变化后重新列出候选目录的开销（每个会话的外部路径上限 100 条、每路径最多 64 级），不做跨代数缓存。
 
 ### 5.4 控制器与刷新触发
 
@@ -191,18 +189,21 @@ Client 入口返回 `{ inject, apply }`：
 
 刷新规则：
 
-- 控制器在首次被需要时开始订阅 `ctx.sessions.list` 和 `ctx.workspaces.list`。
-- 当 `projectionsBySession[sessionId]` 缺失或 `state === 'loading'` 时，调用一次 `ctx.sessions.refreshProjections(sessionId)`；每个控制器生命周期内对同一缺失状态只调用一次，后续靠快照更新。
-- 只要 projection 的 `crossProjectAccess` 值引用变化，或工作区列表（含路径、标题、`sessionIds`）变化，就重新分类。输入未变则不重算。
+- 控制器在首次被需要时开始订阅 `ctx.sessions.list`、`ctx.workspaces.list` 和 `connection/reset`（`ctx.on`）；订阅句柄随控制器/插件释放。
+- 工作区就绪门禁：只有当工作区快照 `phase === 'ready'` 且 `state !== 'error'` 时才允许分类和自动弹确认窗。`phase === 'pending'` 时即使 `items` 为空也不能把路径判为未注册，控制器保持 `idle`。`phase !== 'ready'` 且 `state === 'error'` 时控制器为 `unavailable`。`phase === 'ready'` 后若出现刷新错误，保留最近一次 ready 基线的分类结果，但不自动弹注册窗（行内注册按钮也暂时隐藏），直到快照恢复为无错误；工作区快照再次 `ready` 时触发重新分类。
+- projection 读取：当 `projectionsBySession[sessionId]` 缺失、无 `crossProjectAccess` 值或 `state === 'loading'` 时，调用一次 `ctx.sessions.refreshProjections(sessionId)`；每个控制器生命周期内对同一缺失状态只调用一次，后续靠快照更新。显式刷新尚未完成且没有可用值时，`phase === 'idle'`；刷新结束后仍无可用值，或快照 `state` 为 `error` / `migration-required` 时，`phase === 'unavailable'`。
+- 只要存在可用的 `crossProjectAccess` 值且工作区门禁允许，任何投影值引用变化或工作区列表（含路径、标题、`sessionIds`）变化都触发重新分类。输入未变则不重算。
+- `connection/reset` 触发时重新发布快照（`ctx.remote.$host.home` 等 Host 事实可能变化）；工作区与投影输入引用未变时不重新分类，界面上的 `~` 缩写随新 home 更新。
 - 当工作区列表变化使某个 git 根变为已注册工作区时，对应条目从“未注册 git 项目”移到“已注册工作区”，未注册集合随之缩小；确认窗打开前再次检查当前工作区列表，已注册的根不再弹窗。
 - 快照状态包含 `phase`：`idle`、`classifying`、`ready`、`degraded`、`unavailable`。
-  - `idle`：尚未读取；行不渲染。
-  - `unavailable`：projection 缺失或状态为 `error` / `migration-required`；行不渲染。
+  - `idle`：等待工作区基线就绪、等待显式投影刷新完成，或尚未读取；不分类、不提示，行不渲染。
+  - `unavailable`：投影状态为 `error` / `migration-required`、显式刷新结束后仍无可用值，或工作区基线未就绪且处于 `error`；不分类、不提示，行不渲染。
   - `classifying`：已同步算出已注册工作区条目，异步 git 发现进行中；行显示已注册工作区条目、`truncated` 和 `remoteSkipped` 提示，未决的外部路径暂不显示，待异步完成后再显示为未注册 git 项目或其他外部路径。
   - `ready`：分类完成；行显示全部条目。
   - `degraded`：目录列表能力不可用；所有未匹配已注册工作区的外部路径直接归入其他外部路径，不显示未注册 git 项目，不弹注册确认窗。
 - 输入变化产生新分类代数时：取消上一代进行中的远程请求（`AbortController`），立即发布新一代的同步阶段快照，上一代的异步结果即使晚到也丢弃。
-- 在注册确认窗触发判断中只使用 `phase === 'ready'` 的结果。
+- 挂载跟踪：Environment 行组件在 `useEffect` 中调用 `controller.attach()`，清理函数调用 `controller.detach()`；控制器维护 `mountedCount`。自动注册确认窗只在 `mountedCount > 0`、`phase === 'ready'`、工作区快照就绪且无错误时弹出或推进队列；面板隐藏使 `mountedCount` 回到 0 时不弹新窗，已经显示在页面上的对话框不因面板隐藏而关闭。面板重新显示时 `attach()` 立即检查尚未提示的未注册 git 项目并补弹。
+- 在注册确认窗触发判断中只使用 `phase === 'ready'`、工作区门禁允许且会话已挂载的结果。
 
 ### 5.5 降级规则
 
@@ -210,7 +211,8 @@ Client 入口返回 `{ inject, apply }`：
 - `remote.directoryPicker` 的 `list` 返回 `directory-picker/unreadable`：路径级失败，继续向上查找父目录。
 - `remote.workspaceFiles` 不存在：跳过 `.git` 文件检测，只检测 `.git` 目录。
 - `remote.workspace` 不存在：仍显示未注册 git 项目行，但不自动弹注册确认窗，行内也不显示“注册为工作区”按钮。
-- `shell.overlay` 槽位不存在：不自动弹窗，也不显示行内注册按钮。
+- `shell.overlay` 槽位声明不存在（`ctx.slots.spec('shell.overlay')` 为 `undefined`，且 `ctx.slots.inject('shell.overlay', ...)` 的注册回调未执行）：不自动弹窗，也不显示行内注册按钮。
+- 工作区基线未就绪（`phase === 'pending'`）或刷新错误：按 5.4 保持 `idle` / `unavailable` 或暂不自动提示；不会基于不完整的空列表弹出注册确认窗。
 - `workspaces` 服务是必需依赖；缺失时整个 Client 插件不激活（由 Cordis `inject` 决定）。
 
 ## 6. Client 端：界面与交互
@@ -234,7 +236,7 @@ Client 入口返回 `{ inject, apply }`：
 ### 6.2 自动注册确认窗
 
 - 通过 `shell.overlay` 注册一个全局模态组件（与现有插件一致的做法），由 client 侧共享的对话框 store 驱动；同一时刻最多一个对话框，多个未注册 git 项目排队。`shell.overlay` 不存在时禁用所有弹窗与行内注册按钮。
-- 触发条件：当前会话控制器发布 `phase === 'ready'`，存在未注册的 git 项目，该 git 根当前不在已注册工作区列表中，该组合 `(sessionId, gitRoot)` 未记录在浏览器的提示记录中，且 `remote.workspace` 可用。满足时自动打开确认窗。
+- 触发条件：当前会话控制器发布 `phase === 'ready'`、`mountedCount > 0`，工作区快照 `phase === 'ready'` 且 `state !== 'error'`，存在未注册的 git 项目，该 git 根当前不在已注册工作区列表中，该组合 `(sessionId, gitRoot)` 未记录在浏览器的提示记录中，且 `remote.workspace` 可用。满足时自动打开确认窗。
 - 提示记录存于 `localStorage`，键为 `dsh.crossProjectAccess.prompted.v1`，值为 `sessionId + '\0' + gitRoot` 的字符串数组，最多保留 200 条，超出时丢弃最旧记录（按写入顺序的 FIFO）。用户点击取消/关闭或注册成功时写入；注册失败时不写入，以便重试。
 - 对话框内容：
   - 标题：“注册为工作区？”
@@ -245,7 +247,7 @@ Client 入口返回 `{ inject, apply }`：
   - 返回 `{ workspace, created }`。`created === true` 或 `created === false`（路径已注册）都视为已注册：关闭对话框，写入提示记录；工作区列表通过现有流更新（若 `created === false` 且列表尚未包含该工作区，按工作区列表变化触发重新分类）。
   - 失败：在对话框内显示本地化错误。`workspace/invalid-path` 显示“该目录不能作为工作区”的说明；其他错误显示通用失败文案，并附上 Host 返回的消息。可重试或取消；失败不写提示记录。
   - `create` 不会返回 `workspace/name-conflict`（该错误仅由重命名产生）。多个工作区可以同名：Environment 行始终同时显示标题和缩写路径，因此同名工作区不会产生歧义。
-- 确认窗依赖 Environment 行控制器处于挂载状态（Session panel 可见）。面板隐藏时不自动弹窗；面板再次打开时按上述规则补弹一次。
+- 确认窗依赖 Environment 行控制器处于挂载状态（Session panel 可见）。面板隐藏时不弹新窗；面板再次打开时 `attach()` 按上述规则补弹一次。
 
 ### 6.3 文案与本地化
 
@@ -261,6 +263,7 @@ Client 入口返回 `{ inject, apply }`：
   - 会话没有 `cwd`（`root === null`）：projection 正常注册，wire view 的 `accesses` 为空，UI 不渲染。
 - Client：
   - 必需服务 `slots`、`locale`、`sessions`、`workspaces`、`remote` 任一缺失：Client 插件不激活（Cordis `inject` 控制）。
+  - 工作区快照未就绪或处于错误：按 5.4 门禁处理，不基于不完整列表分类或弹窗。
   - `remote.directoryPicker` 缺失或返回 `directory-picker/unavailable`：按 5.5 降级。
   - 路径级目录列表失败：不中断其他路径的分类。
   - `remote.workspaceFiles` 失败：不影响 `.git` 目录检测。
@@ -280,6 +283,7 @@ Client 入口返回 `{ inject, apply }`：
 8. **只读访问不受限制**：插件只展示事实；读跨项目文件不会因此被阻止或要求审批。
 9. **自动弹窗依赖 Session panel 挂载**：面板不可见时不弹窗，面板显示时补弹。
 10. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示。
+11. **分类开销**：每次影响输入的投影或工作区变化都会重新列出候选目录，首版不做跨代数缓存。
 
 ## 9. 测试计划
 
@@ -324,6 +328,9 @@ Client 入口返回 `{ inject, apply }`：
   - 行按 order 5 注册，无数据时渲染空；`phase` 为 `unavailable` 时不渲染；
   - `classifying` 阶段只显示已注册工作区条目，未决路径暂不显示；`ready` 阶段显示全部；
   - 未注册 git 项目自动弹窗一次，记住已提示的组合，取消后不再弹；从行内按钮可重新打开确认窗；
+  - 工作区快照 `phase === 'pending'` 时不分类、不弹窗；`state === 'error'` 且未就绪时为 `unavailable`；就绪后恢复并重新分类；已就绪后刷新错误时保留最近 ready 基线但不自动弹窗、隐藏行内注册按钮，恢复后重新分类；
+  - 投影缺失/loading 且显式刷新进行中为 `idle`；刷新结束仍无值或状态为 `error`/`migration-required` 时为 `unavailable`；
+  - 面板卸载（`mountedCount === 0`）时不弹新窗，重新挂载时补弹尚未提示的未注册 git 项目；已打开的对话框不因卸载关闭；
   - 确认注册调用 `workspace.create({ path })`：`created: true` 与 `created: false` 都关闭对话框并写提示记录；失败时保留弹窗、显示错误并可重试、不写提示记录；
   - 弹窗打开前检查工作区列表，已注册的 git 根不弹；
   - Escape、遮罩点击（非忙碌）取消并写提示记录；忙碌时不关闭；
@@ -332,7 +339,8 @@ Client 入口返回 `{ inject, apply }`：
   - `remote.workspaceFiles` 缺失时只检测 `.git` 目录；`.git` 文件形式（`stat` 成功）也能发现 git 根；
   - `remote.workspace` 缺失时不弹窗且无注册按钮；`shell.overlay` 槽位缺失时同样禁用弹窗与注册按钮；
   - 并发上限 4；输入变化取消旧请求并丢弃旧代数结果；
-  - 会话切换使用独立控制器且缓存隔离；插件卸载时取消请求、取消订阅、清理对话框和缓存。
+  - 会话切换使用独立控制器且缓存隔离；插件卸载时取消请求、取消订阅、清理对话框和缓存；
+  - 界面状态：`remoteSkipped` 与 `truncated` 行；条目总数 6 时不折叠（放不下的行数为 1，少于 2），7 条时折叠为前 5 条加“还有 2 个”控件；其他外部路径的数量与 `title` 完整路径；`connection/reset` 后 home 到达使 `~` 缩写更新；尝试访问说明出现在悬停文本中。
 
 ### 9.4 包级检查
 
