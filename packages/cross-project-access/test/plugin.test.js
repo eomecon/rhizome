@@ -3920,3 +3920,138 @@ test('apply lets terminal-target key events bypass the workspace files chord', a
     }
   }
 })
+
+test('isTerminalNewShortcut matches only the locked Ctrl+Backquote gesture', () => {
+  const base = {
+    code: 'Backquote', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false,
+    repeat: false, isComposing: false, defaultPrevented: false,
+  }
+  assert.equal(T.isTerminalNewShortcut(base), true)
+  assert.equal(T.isTerminalNewShortcut({ ...base, repeat: true }), false)
+  assert.equal(T.isTerminalNewShortcut({ ...base, code: 'KeyP' }), false)
+  assert.equal(T.isTerminalNewShortcut({ ...base, ctrlKey: false }), false)
+  assert.equal(T.isTerminalNewShortcut({ ...base, metaKey: true }), false)
+  assert.equal(T.isTerminalNewShortcut({ ...base, altKey: true }), false)
+  assert.equal(T.isTerminalNewShortcut({ ...base, shiftKey: true }), false)
+  assert.equal(T.isTerminalNewShortcut({ ...base, isComposing: true }), false)
+  assert.equal(T.isTerminalNewShortcut({ ...base, defaultPrevented: true }), false)
+})
+
+test('Ctrl+Backquote opens the modal terminal view, reuses the single terminal, and bypasses terminal targets', async () => {
+  const doc = installDocument()
+  const previousWindow = globalThis.window
+  const listeners = []
+  globalThis.window = {
+    __ModuleLoader__: { load() {} },
+    addEventListener(type, listener, capture) { listeners.push({ type, listener, capture }) },
+    removeEventListener() {},
+    frames: [],
+  }
+  const fixture = makeApplyContext({
+    provideOverlay: true,
+    provideSidebar: true,
+    provideFilesRemote: true,
+    provideTerminal: true,
+    provideTheme: true,
+    terminalComponent: (props) => ({ type: 'terminal-body', props }),
+    sidebarTabs: [{ sessionId: 's1', tabId: 'side-t', contentId: 'side-c', kind: 'terminal' }],
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
+    assert.ok(modalReg)
+    const face = modalReg.definition.inject()
+    const handler = listeners.find((entry) => entry.type === 'keydown' && entry.capture === true)
+    assert.ok(handler)
+    const target = { closest() { return {} } }
+    const makeEvent = () => {
+      const event = {
+        code: 'Backquote', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false,
+        repeat: false, isComposing: false, defaultPrevented: false, stopped: false, target,
+        preventDefault() { event.defaultPrevented = true },
+        stopPropagation() { event.stopped = true },
+      }
+      return event
+    }
+    const first = makeEvent()
+    handler.listener(first)
+    assert.equal(first.defaultPrevented, true)
+    assert.equal(first.stopped, true)
+    let modal = face.useModal((value) => value)
+    assert.equal(modal.open, true)
+    assert.equal(modal.sessionId, 's1')
+    assert.equal(modal.view, 'terminal')
+    face.setTerminalActive('s1')
+    assert.equal(fixture.terminalCalls.view.length, 1)
+    const second = makeEvent()
+    handler.listener(second)
+    face.setTerminalActive('s1')
+    assert.equal(fixture.terminalCalls.view.length, 1)
+    assert.equal(face.useModal((value) => value).view, 'terminal')
+    face.setModalView('files')
+    face.setTerminalActive(null)
+    assert.equal(face.useModal((value) => value).view, 'files')
+    const third = makeEvent()
+    handler.listener(third)
+    assert.equal(third.defaultPrevented, true)
+    assert.equal(face.useModal((value) => value).view, 'terminal')
+    face.setTerminalActive('s1')
+    assert.equal(fixture.terminalCalls.view.length, 1)
+    face.close()
+    face.setTerminalActive(null)
+    assert.equal(fixture.terminalCalls.close.length, 0)
+    assert.ok(face.useModalTerminal((value) => value).model !== null)
+    const fourth = makeEvent()
+    handler.listener(fourth)
+    assert.equal(fourth.defaultPrevented, true)
+    assert.equal(face.useModal((value) => value).open, true)
+    assert.equal(face.useModal((value) => value).view, 'terminal')
+    face.setTerminalActive('s1')
+    assert.equal(fixture.terminalCalls.view.length, 1)
+  } finally {
+    doc.restore()
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+  }
+})
+
+test('ProjectFilesModal unmount keeps the terminal process alive and only clears active focus', () => {
+  const doc = installDocument()
+  const captured = captureEffects()
+  const active = []
+  let closed = 0
+  try {
+    T.ProjectFilesModal({
+      state: { open: true, sessionId: 's1', root: '/b/repo', title: 'repo' },
+      treeState: { root: '/b/repo', title: 'repo', entries: [], directories: {}, expanded: [], error: null },
+      viewerState: { sessionId: 's1', tabs: [], activePath: null, files: {}, wrap: false },
+      transport: { status: 'ready' },
+      useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
+      useModalTerminal: (selector) => selector({
+        sessionId: null, key: T.MODAL_TERMINAL_KEY, contentId: null, model: null,
+        available: false, phase: 'idle', error: null,
+      }),
+      setTerminalActive: (sessionId) => active.push(sessionId),
+      closeTerminal: () => { closed += 1 },
+      view: 'terminal',
+      t: tf,
+      openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, openFile() {}, closeFile() {},
+      setActiveFile() {}, loadMoreFile() {}, reloadFile() {}, setWrap() {}, setMarkdownSource() {},
+      openInPreview() {}, canOpenPreview() { return false; },
+      renderFactorySlot() { return null },
+    })
+    captured.stop()
+    const cleanups = captured.run()
+    assert.deepEqual(active, ['s1'])
+    for (const cleanup of cleanups) cleanup()
+    assert.deepEqual(active, ['s1', null])
+    assert.equal(closed, 0)
+  } finally {
+    captured.stop()
+    doc.restore()
+  }
+})

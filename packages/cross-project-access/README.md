@@ -84,6 +84,14 @@ The plugin also registers a standard DSH shortcut command, **Ctrl+Shift+,**
 DSH's own page-wide keyboard service (regardless of which element has focus)
 and can be rebound there if it still conflicts on your browser or system.
 
+**Ctrl+`** (**Control+Backquote**) is locked to this dialog's Terminal view
+instead of creating a right Sidebar terminal tab. If the dialog terminal does
+not exist it creates the dialog's single terminal; if it already exists, the
+shortcut opens the dialog's Terminal view and reuses that terminal. The
+shortcut works even when focus is inside a terminal and does not create
+additional terminal tabs. The right Sidebar terminal feature and its other
+controls are unchanged.
+
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree
 on the right. The right file tree appears as soon as the dialog opens, while
@@ -111,12 +119,14 @@ one terminal in the current Session workspace (the project selector only
 affects file browsing), reuses the built-in DSH terminal renderer, and keeps
 its process running while you switch back and forth between files and the
 terminal. The file tree remains visible beside the terminal; clicking a file
-returns to the Files view and opens it. Closing the dialog closes its terminal.
-The right Sidebar terminal feature, its shortcut, and existing terminal tabs
-are unchanged. Tab, Escape, and the plugin's tmux-style prefix chord are passed
-through when focus is inside a terminal. If the built-in terminal plugin or
-its terminal body is unavailable, the Terminal view shows a localized
-unavailable message.
+returns to the Files view and opens it. Closing the dialog only hides its
+terminal and keeps the process running; pressing Ctrl+` or choosing Terminal
+again reuses the same terminal. The right Sidebar terminal feature and its
+existing terminal tabs are unchanged. Tab, Escape, and the plugin's
+tmux-style prefix chord are passed through when focus is inside a terminal,
+while Ctrl+` is still intercepted to open the dialog terminal. If the built-in
+terminal plugin or its terminal body is unavailable, the Terminal view shows
+a localized unavailable message.
 
 The Host only lists the current workspace root, registered workspace roots, or
 Git roots that contain a path accessed by the Session, and rejects symlinked
@@ -156,10 +166,12 @@ instead of files.
   HTML may not render); chat messages and other Markdown surfaces are
   unchanged.
 - The dialog terminal is a single terminal in the current Session workspace;
-  it cannot follow the dialog's file project selector, has no multiple tabs or
-  per-project cwd, and closes when the dialog closes. A browser refresh keeps
-  the native DSH terminal content binding, so reopening the dialog may recover
-  the previous Host terminal rather than create a fresh one. The right Sidebar
+  it cannot follow the dialog's file project selector and has no multiple tabs
+  or per-project cwd. Closing the dialog hides it but keeps its process
+  running; plugin unload, service loss, availability loss, a new terminal
+  session, or an explicit terminal close ends it. A browser refresh keeps the
+  native DSH terminal content binding, so reopening the dialog may recover the
+  previous Host terminal rather than create a fresh one. The right Sidebar
   terminal remains a separate feature.
 - Hidden dotfiles are always shown dimmed; there is no show-hidden toggle, and
   the explorer width is fixed.

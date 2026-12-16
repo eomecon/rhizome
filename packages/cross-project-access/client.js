@@ -1449,6 +1449,14 @@ window.__ModuleLoader__.load({
       return event.altKey !== true
     }
 
+    function isTerminalNewShortcut(event) {
+      if (!event || event.defaultPrevented === true || event.isComposing === true) return false
+      if (event.repeat === true) return false
+      if (event.code !== 'Backquote') return false
+      if (event.ctrlKey !== true) return false
+      return event.metaKey !== true && event.altKey !== true && event.shiftKey !== true
+    }
+
     function modalTerminalContentId(sessionId) {
       return MODAL_TERMINAL_KEY + ':' + String(sessionId)
     }
@@ -4164,6 +4172,7 @@ window.__ModuleLoader__.load({
         useTree: _useTree,
         useViewer: _useViewer,
         useFilesTransport: _useFilesTransport,
+        setModalView,
         ...rest
       } = props
       return h(ProjectFilesModal, {
@@ -4173,6 +4182,8 @@ window.__ModuleLoader__.load({
         treeState,
         viewerState,
         transport,
+        view: state.view === 'terminal' ? 'terminal' : 'files',
+        onViewChange: setModalView,
       })
     }
 
@@ -4201,7 +4212,6 @@ window.__ModuleLoader__.load({
         renderFactorySlot,
         useModalTerminal,
         setTerminalActive,
-        closeTerminal,
         restartTerminal,
         useTheme,
         terminalT,
@@ -4226,9 +4236,7 @@ window.__ModuleLoader__.load({
       const terminalText = typeof terminalT === 'function' ? terminalT() : null
       const terminalComponent = typeof getTerminalComponent === 'function' ? getTerminalComponent() : null
       const setTerminalActiveRef = React.useRef(setTerminalActive)
-      const closeTerminalRef = React.useRef(closeTerminal)
       setTerminalActiveRef.current = setTerminalActive
-      closeTerminalRef.current = closeTerminal
       React.useEffect(() => {
         const activate = setTerminalActiveRef.current
         if (typeof activate === 'function') activate(view === 'terminal' ? sessionId : null)
@@ -4236,8 +4244,6 @@ window.__ModuleLoader__.load({
       React.useEffect(() => () => {
         const activate = setTerminalActiveRef.current
         if (typeof activate === 'function') activate(null)
-        const closeTerminalNow = closeTerminalRef.current
-        if (typeof closeTerminalNow === 'function') closeTerminalNow()
       }, [sessionId])
       React.useEffect(() => {
         if (transportStatus === 'ready' && state.open === true && treeState && treeState.error) {
@@ -4686,6 +4692,7 @@ window.__ModuleLoader__.load({
       sessionFileAddress,
       isWorkspaceFilesPrefix,
       isWorkspaceFilesCommand,
+      isTerminalNewShortcut,
       isTerminalKeyTarget,
       collectShortcutTargets,
       MODAL_TERMINAL_KEY,
@@ -4764,7 +4771,7 @@ window.__ModuleLoader__.load({
           }
         }
         const viewerManager = createProjectFileViewerManager({ read: readProjectFile, t })
-        const modalStore = createStore({ open: false, sessionId: null, root: null, title: '' })
+        const modalStore = createStore({ open: false, sessionId: null, root: null, title: '', view: 'files' })
         ctx.effect(() => {
           const remote = ctx.remote
           if (!remote || typeof remote.$mount !== 'function') {
@@ -4909,11 +4916,17 @@ window.__ModuleLoader__.load({
             return false
           }
         }
-        const openProjectFiles = (sessionId, root, name) => {
+        const openProjectFiles = (sessionId, root, name, view = 'files') => {
           if (!overlayAvailable || typeof root !== 'string' || root.trim() === '') return false
           const treeRoot = treePath(root)
           const title = typeof name === 'string' && name !== '' ? name : baseName(treeRoot)
-          modalStore.set({ open: true, sessionId, root: treeRoot, title })
+          modalStore.set({
+            open: true,
+            sessionId,
+            root: treeRoot,
+            title,
+            view: view === 'terminal' ? 'terminal' : 'files',
+          })
           viewerManager.reset(sessionId)
           projectFilesManager.open(sessionId, 'modal', root, title)
           return true
@@ -4951,10 +4964,10 @@ window.__ModuleLoader__.load({
             title: typeof title === 'string' && title !== '' ? title : baseName(root),
           }
         }
-        const openSessionWorkspace = (sessionId) => {
+        const openSessionWorkspace = (sessionId, view = 'files') => {
           const info = sessionRootInfo(sessionId)
           if (info === null) return false
-          return openProjectFiles(sessionId, info.root, info.title)
+          return openProjectFiles(sessionId, info.root, info.title, view)
         }
         const openWorkspaceForCurrentSession = () => {
           const current = modalStore.get()
@@ -4967,6 +4980,27 @@ window.__ModuleLoader__.load({
           const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
           if (typeof sessionId !== 'string' || sessionId === '') return false
           return openSessionWorkspace(sessionId)
+        }
+        const openTerminalForCurrentSession = () => {
+          const current = modalStore.get()
+          const sidebarRight = sidebarRightOf()
+          const mounted = sidebarRight && sidebarRight.mounted
+            && typeof sidebarRight.mounted.getSnapshot === 'function'
+            ? sidebarRight.mounted.getSnapshot()
+            : undefined
+          const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
+          if (typeof sessionId !== 'string' || sessionId === '') return false
+          if (current.open === true && current.sessionId === sessionId) {
+            if (current.view !== 'terminal') modalStore.set({ ...current, view: 'terminal' })
+            return true
+          }
+          return openSessionWorkspace(sessionId, 'terminal')
+        }
+        const setModalView = (next) => {
+          const current = modalStore.get()
+          const view = next === 'terminal' ? 'terminal' : 'files'
+          if (!current.open || current.view === view) return
+          modalStore.set({ ...current, view })
         }
         const mermaidRenderManager = createMermaidRenderManager({
           loadRenderer: () => {
@@ -5029,6 +5063,15 @@ window.__ModuleLoader__.load({
             }
           }
           const onKeyDown = (event) => {
+            if (isTerminalNewShortcut(event)) {
+              const handled = openTerminalForCurrentSession()
+              if (handled) {
+                clearPending()
+                if (typeof event.preventDefault === 'function') event.preventDefault()
+                if (typeof event.stopPropagation === 'function') event.stopPropagation()
+                return
+              }
+            }
             if (isTerminalKeyTarget(event && event.target)) {
               clearPending()
               return
@@ -5107,7 +5150,7 @@ window.__ModuleLoader__.load({
         }
         const closeProjectFiles = () => {
           const current = modalStore.get()
-          modalStore.set({ ...current, open: false })
+          modalStore.set({ ...current, open: false, view: 'files' })
           viewerManager.clear()
         }
         const refreshProjectFiles = () => {
@@ -5188,6 +5231,7 @@ window.__ModuleLoader__.load({
               terminalT: () => terminalCoordinator.localeT(),
               getTerminalComponent: () => terminalCoordinator.getTerminalComponent(),
               renderMermaidSvg: (source, id, colorScheme) => mermaidRenderManager.render(source, id, colorScheme),
+              setModalView: (view) => setModalView(view),
               openProject: (sessionId, root, name) => openProjectFiles(sessionId, root, name),
               close: closeProjectFiles,
               refresh: refreshProjectFiles,
