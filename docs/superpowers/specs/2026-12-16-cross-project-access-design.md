@@ -298,7 +298,7 @@ Client 入口返回 `{ inject, apply }`：
 - 弹窗尺寸为 `min(1500px, 96vw)` × `min(940px, 92vh)`；顶部有项目下拉、根路径、刷新和关闭按钮；左侧为文件标签栏、当前文件路径条和代码区，右侧为约 300px 的文件树。弹窗打开后立即加载并显示右侧文件树；未选中文件时左侧保持空白（不显示标签栏、文件栏或提示文案），选中文件后才显示标签和代码。点击遮罩或按 Escape 关闭并归还焦点；弹窗使用 `role="dialog"`、`aria-modal`、焦点循环、`aria-live` 状态和 `aria-busy`。
 - 项目下拉列出当前 Session 控制器的 `registered` 与 `git` 项目（屏蔽项已过滤），当前根不在列表时用 `title`/路径末段补一个选项；选择项目后重载新树并清空当前打开的文件标签。
 - 文件树复用 `renderFactorySlot('sidebar.files.tree', input, { fallback })`；Factory 缺失时显示本地化不可用提示。目录展开按需调用 `crossProjectFiles/list` 获取单层列表，缓存到当前根代数内；切换项目或卸载时丢弃过期结果并取消请求。活动文件作为 `current` 传入以高亮行；隐藏文件（点开头）总是作为 `hidden` 行弱化显示，不提供隐藏开关。
-- 文件视图 manager 持有 `sessionId`、打开标签列表、活动文件、每个文件的 `text`/`lines`/`loading`/`error`/`eof`/`nextOffset` 以及自动换行状态。点击文件调用 `openFile(sessionId, path, name)`，通过 `remote.workspaceFiles.read(sessionId, path, { offset }, signal)` 读取第一页；长文件在底部提供“加载更多”，读取下一页并追加；切换已有标签不重复读取；刷新按钮重新加载树和活动文件；关闭标签/弹窗/切换项目时取消在途读取并清理标签。
+- 文件视图 manager 持有 `sessionId`、打开标签列表、活动文件、每个文件的 `text`/`lines`/`loading`/`error`/`eof`/`nextOffset`/`preview` 以及自动换行状态。点击文件调用 `openFile(sessionId, path, name)`，通过 `remote.workspaceFiles.read(sessionId, path, { offset }, signal)` 读取第一页；新文件复用唯一的 `preview: true` 预览标签并替换其位置，已打开的文件直接激活；双击树中的文件（500ms 内两次打开）或双击标签调用 `pinFile(path)` 将预览转为独立标签；标签栏用斜体区分预览标签。长文件在底部提供“加载更多”，读取下一页并追加；切换已有标签不重复读取；刷新按钮重新加载树和活动文件；关闭标签/弹窗/切换项目时取消在途读取并清理标签。
 - 代码区使用等宽字体、行号和可选自动换行；非文本/二进制/缺失/过大的文件把 Remote 错误映射为本地化错误，提供“重试”和（右侧边栏可用时）“在预览中打开”，后者用 `sidebarRight.openResource(sessionFileAddress(sessionId, path))` 打开 DSH 内置预览页签。该视图不做语法高亮。
 - 树状态 manager 以 `(sessionId, 'modal')` 为键保存 `root`、`title`、扁平 `entries`、`expanded`、`directories`、请求代数与错误；`open`/`toggleDirectory`/`refresh`/`dispose` 可单测。
 - 弹窗不创建 Session，不改变会话工作区或权限；只读，不监听文件系统变更，不提供编辑或搜索。
@@ -397,7 +397,7 @@ Client 入口返回 `{ inject, apply }`：
   - 界面状态：`remoteSkipped` 与 `truncated` 行；条目总数 6 时不折叠（放不下的行数为 1，少于 2），7 条时折叠为前 5 条加“还有 2 个”控件；`connection/reset` 后 home 到达使 `~` 缩写更新；尝试访问说明出现在悬停文本中。
   - 非项目路径不显示任何行；Host 配置表单加载中暂不弹窗；屏蔽项目后行与确认窗消失，排队/当前（非忙碌）对话框被跳过且不写提示记录；取消屏蔽后条目恢复；管理对话框列出、逐项取消屏蔽、写入失败显示错误、Escape/遮罩关闭；配置表单缺失时屏蔽控件隐藏且项目显示照常。
   - Host 项目文件列表：仅允许当前工作区、注册工作区（包含已访问路径）和含 `.git` 的 Git 根；目录越界、相对路径、未知会话、非目录、非注册根和解析到根外的符号链接被拒绝；返回排序后的文件/目录条目和截断标志。
-  - Client 项目文件：Remote contribution 手动挂载/卸载及 descriptor 字段校验；IDE 弹窗、内置文件页头切换器、工作区文件引导卡片和 Environment 查看文件按钮注册（overlay 缺失时按钮不显示）；引导卡片点击打开当前工作区弹窗，失败回退内置 Files 页；树 manager 加载/展开/刷新/错误映射/旧代数丢弃/卸载取消；文件视图 manager 分页读取/加载更多/切换标签/关闭/错误映射；弹窗渲染项目下拉、文件树、代码行号、自动换行、刷新/关闭/预览按钮；无项目时切换器返回空。
+  - Client 项目文件：Remote contribution 手动挂载/卸载及 descriptor 字段校验；IDE 弹窗、内置文件页头切换器、工作区文件引导卡片和 Environment 查看文件按钮注册（overlay 缺失时按钮不显示）；引导卡片点击打开当前工作区弹窗，失败回退内置 Files 页；树 manager 加载/展开/刷新/错误映射/旧代数丢弃/卸载取消；文件视图 manager 分页读取/加载更多/预览标签复用/固定标签/关闭/错误映射；弹窗渲染项目下拉、文件树、代码行号、自动换行、刷新/关闭/预览按钮；无项目时切换器返回空。
 
 ### 9.4 包级检查
 

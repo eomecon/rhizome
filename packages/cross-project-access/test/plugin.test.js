@@ -2557,13 +2557,18 @@ test('project files manager discards stale roots and aborts in-flight listings o
   assert.equal(pendingSignal.aborted, true)
 })
 
-test('project file viewer manager loads pages, switches tabs, and reports file failures', async () => {
+test('project file viewer manager reuses one preview tab and pins on request', async () => {
   const calls = []
   const read = async (sessionId, path, offset) => {
     calls.push({ sessionId, path, offset })
     if (path === '/b/repo/bad.txt') return { ok: false, error: { code: 'workspace-file/not-text' } }
-    if (offset === 1) return { ok: true, value: { offset: 1, lines: 2, text: 'line1\nline2', eof: false } }
-    return { ok: true, value: { offset: 3, lines: 1, text: 'line3', eof: true } }
+    if (path === '/b/repo/a.txt' && offset === 1) {
+      return { ok: true, value: { offset: 1, lines: 2, text: 'line1\nline2', eof: false } }
+    }
+    if (path === '/b/repo/a.txt') {
+      return { ok: true, value: { offset: 3, lines: 1, text: 'line3', eof: true } }
+    }
+    return { ok: true, value: { offset: offset ?? 1, lines: 1, text: 'content:' + path, eof: true } }
   }
   const manager = T.createProjectFileViewerManager({ read, t: tf })
   try {
@@ -2578,7 +2583,7 @@ test('project file viewer manager loads pages, switches tabs, and reports file f
     assert.equal(state.activePath, '/b/repo/a.txt')
     assert.equal(state.files['/b/repo/a.txt'].text, 'line1\nline2')
     assert.equal(state.files['/b/repo/a.txt'].eof, false)
-    assert.equal(state.files['/b/repo/a.txt'].lines, 2)
+    assert.equal(state.files['/b/repo/a.txt'].preview, true)
 
     manager.loadMoreFile('/b/repo/a.txt')
     await waitFor(() => {
@@ -2590,20 +2595,42 @@ test('project file viewer manager loads pages, switches tabs, and reports file f
     assert.equal(state.files['/b/repo/a.txt'].lines, 3)
     assert.deepEqual(calls.slice(0, 2).map((call) => call.offset), [1, 3])
 
+    manager.openFile('s1', '/b/repo/b.txt', 'b.txt')
+    await waitFor(() => {
+      const file = manager.store.get().files['/b/repo/b.txt']
+      return file !== undefined && file.loading === false
+    })
+    state = manager.store.get()
+    assert.deepEqual(state.tabs, ['/b/repo/b.txt'])
+    assert.equal(state.activePath, '/b/repo/b.txt')
+    assert.equal(state.files['/b/repo/a.txt'], undefined)
+
+    manager.pinFile('/b/repo/b.txt')
+    assert.equal(manager.store.get().files['/b/repo/b.txt'].preview, false)
+    manager.openFile('s1', '/b/repo/c.txt', 'c.txt')
+    await waitFor(() => {
+      const file = manager.store.get().files['/b/repo/c.txt']
+      return file !== undefined && file.loading === false
+    })
+    state = manager.store.get()
+    assert.deepEqual(state.tabs, ['/b/repo/b.txt', '/b/repo/c.txt'])
+    assert.equal(state.activePath, '/b/repo/c.txt')
+    assert.equal(state.files['/b/repo/c.txt'].preview, true)
+
     manager.openFile('s1', '/b/repo/bad.txt', 'bad.txt')
     await waitFor(() => manager.store.get().files['/b/repo/bad.txt']?.error === 'files.errorNotText')
-    assert.equal(manager.store.get().activePath, '/b/repo/bad.txt')
-    assert.equal(manager.store.get().tabs.length, 2)
-    manager.setActiveFile('/b/repo/a.txt')
-    assert.equal(manager.store.get().activePath, '/b/repo/a.txt')
+    state = manager.store.get()
+    assert.deepEqual(state.tabs, ['/b/repo/b.txt', '/b/repo/bad.txt'])
+    assert.equal(state.activePath, '/b/repo/bad.txt')
+    assert.equal(state.files['/b/repo/c.txt'], undefined)
+
+    manager.setActiveFile('/b/repo/b.txt')
+    assert.equal(manager.store.get().activePath, '/b/repo/b.txt')
     manager.setWrap(true)
     assert.equal(manager.store.get().wrap, true)
-    manager.closeFile('/b/repo/a.txt')
-    assert.deepEqual(manager.store.get().tabs, ['/b/repo/bad.txt'])
-    assert.equal(manager.store.get().activePath, '/b/repo/bad.txt')
     manager.closeFile('/b/repo/bad.txt')
-    assert.deepEqual(manager.store.get().tabs, [])
-    assert.equal(manager.store.get().activePath, null)
+    assert.deepEqual(manager.store.get().tabs, ['/b/repo/b.txt'])
+    assert.equal(manager.store.get().activePath, '/b/repo/b.txt')
     manager.reset('s1')
     assert.deepEqual(manager.store.get().tabs, [])
     assert.equal(manager.store.get().wrap, true)
@@ -2637,18 +2664,18 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
     files: {
       '/b/repo/a.txt': {
         path: '/b/repo/a.txt', name: 'a.txt', text: 'let a = 1\nconsole.log(a)',
-        lines: 2, loading: false, error: null, eof: false, nextOffset: 3,
+        lines: 2, loading: false, error: null, eof: false, nextOffset: 3, preview: true,
       },
       '/b/repo/src/b.js': {
         path: '/b/repo/src/b.js', name: 'b.js', text: 'export default 1',
-        lines: 1, loading: false, error: null, eof: true, nextOffset: 2,
+        lines: 1, loading: false, error: null, eof: true, nextOffset: 2, preview: false,
       },
     },
     wrap: false,
   }
   const calls = {
     openProject: [], close: 0, refresh: 0, toggle: [], openFile: [], closeFile: [],
-    active: [], loadMore: [], reload: [], wrap: [], preview: [], tree: null,
+    active: [], loadMore: [], reload: [], wrap: [], preview: [], pinFile: [], tree: null,
   }
   const props = {
     state: modalState,
@@ -2666,6 +2693,7 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
     loadMoreFile: (...args) => calls.loadMore.push(args),
     reloadFile: (...args) => calls.reload.push(args),
     setWrap: (value) => calls.wrap.push(value),
+    pinFile: (...args) => calls.pinFile.push(args),
     openInPreview: (...args) => calls.preview.push(args),
     canOpenPreview: () => true,
     t: tf,
@@ -2696,10 +2724,14 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
   calls.tree.input.onToggle({ path: '/b/repo/src', name: 'src' }, true)
   assert.deepEqual(calls.toggle, [['/b/repo/src', true]])
   calls.tree.input.onOpen({ path: '/b/repo/a.txt', name: 'a.txt' })
+  calls.tree.input.onOpen({ path: '/b/repo/a.txt', name: 'a.txt' })
   assert.deepEqual(calls.openFile, [['/b/repo/a.txt', 'a.txt']])
+  assert.deepEqual(calls.pinFile, [['/b/repo/a.txt']])
 
   const tabMain = findNodes(element, (node) => node.type === 'button' && node.props.className === 'dsh-cpa-ide-tab-main')
   assert.deepEqual(tabMain.map(textOf), ['a.txt', 'b.js'])
+  tabMain[0].props.onDoubleClick()
+  assert.deepEqual(calls.pinFile, [['/b/repo/a.txt'], ['/b/repo/a.txt']])
   tabMain[1].props.onClick()
   assert.deepEqual(calls.active, [['/b/repo/src/b.js']])
   const closeTab = findNodes(element, (node) => node.type === 'button' && node.props.className === 'dsh-cpa-ide-tab-close')[0]
@@ -2749,6 +2781,7 @@ test('ProjectFilesModal leaves the left side blank until a file is selected', ()
     loadMoreFile() {},
     reloadFile() {},
     setWrap() {},
+    pinFile() {},
     openInPreview() {},
     canOpenPreview() { return false },
     t: tf,
@@ -2854,7 +2887,7 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
     for (const name of [
       'useModal', 'useTree', 'useViewer', 'useProjects', 'useFilesTransport', 'openProject',
       'close', 'refresh', 'toggleDirectory', 'openFile', 'closeFile', 'setActiveFile',
-      'loadMoreFile', 'reloadFile', 'setWrap', 'openInPreview', 'canOpenPreview',
+      'loadMoreFile', 'reloadFile', 'setWrap', 'pinFile', 'openInPreview', 'canOpenPreview',
     ]) {
       assert.equal(typeof modalFace[name], 'function', `missing modal face.${name}`)
     }
@@ -2899,6 +2932,15 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
     assert.equal(
       modalFace.useViewer('s1', (value) => value).files['/b/repo/a.txt'].text,
       'content:/b/repo/a.txt',
+    )
+    assert.equal(
+      modalFace.useViewer('s1', (value) => value).files['/b/repo/a.txt'].preview,
+      true,
+    )
+    modalFace.pinFile('/b/repo/a.txt')
+    assert.equal(
+      modalFace.useViewer('s1', (value) => value).files['/b/repo/a.txt'].preview,
+      false,
     )
 
     actionFace.openProjectFiles('/b/lib', 'Lib')

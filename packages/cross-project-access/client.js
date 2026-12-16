@@ -56,6 +56,7 @@ window.__ModuleLoader__.load({
       'files.treeUnavailable': '文件树组件不可用。',
       'files.close': '关闭',
       'files.closeTab': '关闭文件',
+      'files.pinTabHint': '双击固定标签',
       'files.wrap': '自动换行',
       'files.loadMore': '加载更多',
       'files.retry': '重试',
@@ -113,6 +114,7 @@ window.__ModuleLoader__.load({
       'files.treeUnavailable': 'The file tree component is unavailable.',
       'files.close': 'Close',
       'files.closeTab': 'Close file',
+      'files.pinTabHint': 'Double-click to keep this tab',
       'files.wrap': 'Wrap',
       'files.loadMore': 'Load more',
       'files.retry': 'Retry',
@@ -418,6 +420,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-interactive-bg-hover);
   box-shadow: inset 0 -2px 0 var(--dsw-alias-state-business-primary);
 }
+.dsh-cpa-ide-tab-preview .dsh-cpa-ide-tab-main { font-style: italic; }
 .dsh-cpa-ide-tab-main {
   min-width: 0;
   padding: 0 8px 0 12px;
@@ -1678,16 +1681,46 @@ window.__ModuleLoader__.load({
           return
         }
         const name = typeof nameValue === 'string' && nameValue !== '' ? nameValue : baseName(path)
-        update((current) => ({
-          ...current,
-          tabs: current.tabs.concat(path),
-          activePath: path,
-          files: {
-            ...current.files,
-            [path]: { path, name, text: '', lines: 0, loading: true, error: null, eof: false, nextOffset: 1 },
-          },
-        }))
+        const previewPath = state.tabs.find((item) => state.files[item] && state.files[item].preview === true)
+        if (previewPath !== undefined) abortFile(previewPath)
+        update((current) => {
+          if (current.sessionId !== sessionId) return current
+          if (current.tabs.includes(path)) return { ...current, activePath: path }
+          const files = { ...current.files }
+          if (previewPath !== undefined) delete files[previewPath]
+          files[path] = {
+            path,
+            name,
+            text: '',
+            lines: 0,
+            loading: true,
+            error: null,
+            eof: false,
+            nextOffset: 1,
+            preview: true,
+          }
+          return {
+            ...current,
+            tabs: previewPath !== undefined
+              ? current.tabs.map((item) => (item === previewPath ? path : item))
+              : current.tabs.concat(path),
+            activePath: path,
+            files,
+          }
+        })
         void loadFilePage(path, 1)
+      }
+
+      function pinFile(path) {
+        if (disposed) return
+        update((current) => {
+          const file = current.files[path]
+          if (file === undefined || file.preview !== true) return current
+          return {
+            ...current,
+            files: { ...current.files, [path]: { ...file, preview: false } },
+          }
+        })
       }
 
       function closeFile(path) {
@@ -1750,6 +1783,7 @@ window.__ModuleLoader__.load({
         reset,
         clear,
         openFile,
+        pinFile,
         closeFile,
         setActiveFile,
         loadMoreFile,
@@ -2927,6 +2961,7 @@ window.__ModuleLoader__.load({
         refresh,
         toggleDirectory,
         openFile,
+        pinFile,
         closeFile,
         setActiveFile,
         loadMoreFile,
@@ -2948,6 +2983,7 @@ window.__ModuleLoader__.load({
       const dialogRef = React.useRef(null)
       const previousFocus = React.useRef(null)
       const closeRef = React.useRef(close)
+      const lastTreeOpenRef = React.useRef({ path: '', time: 0 })
       closeRef.current = close
       React.useEffect(() => {
         const doc = typeof document !== 'undefined' ? document : undefined
@@ -3035,6 +3071,14 @@ window.__ModuleLoader__.load({
               if (typeof toggleDirectory === 'function') toggleDirectory(entry.path, expanded)
             },
             onOpen: (entry) => {
+              const now = Date.now()
+              const last = lastTreeOpenRef.current
+              if (last.path === entry.path && now - last.time < 500) {
+                lastTreeOpenRef.current = { path: '', time: 0 }
+                if (typeof pinFile === 'function') pinFile(entry.path)
+                return
+              }
+              lastTreeOpenRef.current = { path: entry.path, time: now }
               if (typeof openFile === 'function') openFile(entry.path, entry.name)
             },
           }, {
@@ -3149,15 +3193,20 @@ window.__ModuleLoader__.load({
                       const file = viewer.files ? viewer.files[path] : undefined
                       const name = file && typeof file.name === 'string' && file.name !== '' ? file.name : baseName(path)
                       const active = viewer.activePath === path
+                      const preview = file && file.preview === true
                       return h('div', {
                         key: path,
-                        className: 'dsh-cpa-ide-tab' + (active ? ' dsh-cpa-ide-tab-active' : ''),
+                        className: 'dsh-cpa-ide-tab'
+                          + (active ? ' dsh-cpa-ide-tab-active' : '')
+                          + (preview ? ' dsh-cpa-ide-tab-preview' : ''),
                         title: path,
                       },
                         h('button', {
                           type: 'button',
                           className: 'dsh-cpa-ide-tab-main',
+                          title: preview ? t('files.pinTabHint') + ' — ' + path : path,
                           onClick: () => { if (typeof setActiveFile === 'function') setActiveFile(path) },
+                          onDoubleClick: () => { if (typeof pinFile === 'function') pinFile(path) },
                         }, name),
                         h('button', {
                           type: 'button',
@@ -3615,6 +3664,7 @@ window.__ModuleLoader__.load({
               refresh: refreshProjectFiles,
               toggleDirectory: toggleProjectDirectory,
               openFile: openModalFile,
+              pinFile: (path) => viewerManager.pinFile(path),
               closeFile: (path) => viewerManager.closeFile(path),
               setActiveFile: (path) => viewerManager.setActiveFile(path),
               loadMoreFile: (path) => viewerManager.loadMoreFile(path),

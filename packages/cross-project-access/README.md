@@ -77,8 +77,10 @@ registered workspaces and unregistered Git roots; hidden projects are omitted.
 Clicking a file opens or activates its tab and reads paged UTF-8 text with line
 numbers, a wrap toggle, and a **Load more** control for long files. Binary or
 non-text files show a localized error with **Retry** and, when the right
-Sidebar is available, **Open in preview**. Switching projects clears the open
-file tabs and loads the new tree.
+Sidebar is available, **Open in preview**. New files reuse one italic preview
+tab; double-click a file in the tree or double-click the preview tab to pin it
+as a dedicated tab. Switching projects clears the open file tabs and loads the
+new tree.
 
 The Host only lists the current workspace root, registered workspace roots, or
 Git roots that contain a path accessed by the Session, and rejects symlinked
