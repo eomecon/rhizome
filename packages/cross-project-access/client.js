@@ -640,6 +640,7 @@ window.__ModuleLoader__.load({
               sessionId: opened.sessionId,
               root: opened.root,
               name: opened.name,
+              force: opened.force === true,
               busy: false,
               error: null,
             },
@@ -648,6 +649,49 @@ window.__ModuleLoader__.load({
         } else {
           store.set({ current: null, queue: deferred })
         }
+      }
+
+      function requeueCurrent(snapshot) {
+        const current = snapshot.current
+        const key = promptKey(current.sessionId, current.root)
+        let force = current.force === true
+        const queue = []
+        for (const item of snapshot.queue) {
+          if (promptKey(item.sessionId, item.root) === key) {
+            if (item.force === true) force = true
+            continue
+          }
+          queue.push(item)
+        }
+        const requeued = {
+          sessionId: current.sessionId,
+          root: current.root,
+          name: current.name,
+          force,
+        }
+        store.set({ current: null, queue: [requeued, ...queue] })
+      }
+
+      function suspend() {
+        if (disposed) return
+        const snapshot = store.get()
+        if (snapshot.current === null || snapshot.current.busy) return
+        requeueCurrent(snapshot)
+      }
+
+      function revalidate() {
+        if (disposed) return
+        const snapshot = store.get()
+        const current = snapshot.current
+        if (current !== null) {
+          if (current.busy) return
+          if (!canPrompt() || !isSessionOpen(current.sessionId)) {
+            requeueCurrent(snapshot)
+            advance()
+            return
+          }
+        }
+        advance()
       }
 
       function cancel() {
@@ -714,7 +758,8 @@ window.__ModuleLoader__.load({
         canPrompt,
         enqueue: (sessionId, root, name) => enqueue(sessionId, root, name, false),
         openForce: (sessionId, root, name) => enqueue(sessionId, root, name, true),
-        resume: advance,
+        resume: revalidate,
+        suspend,
         cancel,
         confirm,
         dispose,
@@ -1410,9 +1455,6 @@ window.__ModuleLoader__.load({
           promptManager.dispose()
         }, 'cross-project-access.controllers')
         ctx.slots.inject('shell.overlay', () => {
-          overlayAvailable = true
-          for (const controller of controllers.values()) controller.evaluate()
-          if (typeof promptManager.resume === 'function') promptManager.resume()
           const dispose = ctx.slots.register({
             name: 'shell.overlay',
             id: 'cross-project-access.dialog',
@@ -1423,8 +1465,12 @@ window.__ModuleLoader__.load({
               cancel: promptManager.cancel,
             }),
           }, RegistrationOverlay)
+          overlayAvailable = true
+          for (const controller of controllers.values()) controller.evaluate()
+          if (typeof promptManager.resume === 'function') promptManager.resume()
           return () => {
             overlayAvailable = false
+            if (typeof promptManager.suspend === 'function') promptManager.suspend()
             for (const controller of controllers.values()) controller.evaluate()
             if (typeof dispose === 'function') dispose()
           }

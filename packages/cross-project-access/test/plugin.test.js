@@ -1487,6 +1487,8 @@ function makeApplyContext(options = {}) {
     },
   }
   let overlayAvailable = false
+  let overlayInject = null
+  let overlayDisposer = null
   const ctx = {
     locale: {
       bind() { return (key) => key },
@@ -1502,13 +1504,23 @@ function makeApplyContext(options = {}) {
     },
     slots: {
       inject(name, callback) {
-        if (name === 'shell.overlay' && !provideOverlay) return () => {}
+        if (name === 'shell.overlay') {
+          if (!provideOverlay) return () => {}
+          overlayInject = callback
+          const result = callback()
+          overlayDisposer = typeof result === 'function' ? result : undefined
+          return typeof result === 'function' ? result : () => {}
+        }
         const result = callback()
         return typeof result === 'function' ? result : () => {}
       },
       register(definition, component) {
-        registrations.push({ definition, component })
-        return () => {}
+        const entry = { definition, component }
+        registrations.push(entry)
+        return () => {
+          const index = registrations.indexOf(entry)
+          if (index >= 0) registrations.splice(index, 1)
+        }
       },
       spec(name) {
         return name === 'shell.overlay' && overlayAvailable ? {} : undefined
@@ -1520,7 +1532,18 @@ function makeApplyContext(options = {}) {
     get(name) { return remotes[name] },
     on() { return () => {} },
   }
-  return { ctx, registrations, locales, effects, sessionsList, workspacesList, remotes }
+  return {
+    ctx, registrations, locales, effects, sessionsList, workspacesList, remotes,
+    fireOverlayDispose() {
+      const dispose = overlayDisposer
+      overlayDisposer = undefined
+      if (typeof dispose === 'function') dispose()
+    },
+    reinjectOverlay() {
+      if (!provideOverlay || overlayInject === null) return
+      ctx.slots.inject('shell.overlay', overlayInject)
+    },
+  }
 }
 
 test('apply registers locale, environment row, overlay, and lazily creates controllers', async () => {
@@ -1630,5 +1653,114 @@ test('apply wiring opens the dialog only while mounted and resumes queued prompt
     }
     if (previousStorage === undefined) delete globalThis.localStorage
     else globalThis.localStorage = previousStorage
+  }
+})
+
+function makeOverlayLifecycleFixture() {
+  const previousStorage = globalThis.localStorage
+  const storage = memoryStorage()
+  globalThis.localStorage = storage
+  const picker = {
+    async list(candidate) {
+      if (candidate === '/b/repo/src/a.js') {
+        return { ok: false, error: { code: 'directory-picker/unreadable' } }
+      }
+      if (candidate === '/b/repo') {
+        return { ok: true, value: { path: candidate, entries: [{ name: '.git' }] } }
+      }
+      return { ok: true, value: { path: candidate, entries: [] } }
+    },
+  }
+  const fixture = makeApplyContext({
+    picker,
+    view: {
+      root: '/a/proj',
+      accesses: [{ path: '/b/repo/src/a.js', access: 'read' }],
+      truncated: false,
+      remoteSkipped: false,
+    },
+  })
+  plugin.apply(fixture.ctx)
+  const rowDef = fixture.registrations.find((entry) =>
+    entry.definition.name === 'conversation.session.panel.environment.row').definition
+  const overlayDef = fixture.registrations.find((entry) =>
+    entry.definition.name === 'shell.overlay').definition
+  const dialogState = () => overlayDef.inject().dialog.get()
+  const row = rowDef.inject('s1')
+  return {
+    fixture,
+    dialogState,
+    row,
+    storage,
+    cleanup() {
+      row.detach()
+      fixture.fireOverlayDispose()
+      for (const effect of fixture.effects) {
+        if (effect.cleanup) effect.cleanup()
+      }
+      if (previousStorage === undefined) delete globalThis.localStorage
+      else globalThis.localStorage = previousStorage
+    },
+  }
+}
+
+test('disposing the overlay requeues the current prompt without recording it and keeps it closed while unmounted', async () => {
+  const context = makeOverlayLifecycleFixture()
+  const { fixture, dialogState, row, storage, cleanup } = context
+  try {
+    row.attach()
+    await waitFor(() => dialogState().current !== null)
+    assert.equal(dialogState().current.root, '/b/repo')
+    assert.equal(row.useCross((value) => value).canRegister, true)
+
+    fixture.fireOverlayDispose()
+    assert.equal(fixture.registrations.some((entry) => entry.definition.name === 'shell.overlay'), false)
+    assert.equal(dialogState().current, null)
+    assert.equal(dialogState().queue.length, 1)
+    assert.equal(dialogState().queue[0].sessionId, 's1')
+    assert.equal(dialogState().queue[0].root, '/b/repo')
+    assert.equal(dialogState().queue[0].name, 'repo')
+    assert.equal(dialogState().queue[0].force, false)
+    assert.deepEqual(T.readPrompted(storage), [])
+    assert.equal(row.useCross((value) => value).canRegister, false)
+
+    row.detach()
+    fixture.reinjectOverlay()
+    assert.equal(dialogState().current, null, 'unmounted session must keep the requeued prompt closed')
+    assert.equal(dialogState().queue.length, 1)
+    assert.equal(dialogState().queue[0].root, '/b/repo')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(dialogState().current, null)
+
+    row.attach()
+    await waitFor(() => dialogState().current !== null)
+    assert.equal(dialogState().current.root, '/b/repo')
+    assert.equal(dialogState().queue.length, 0)
+    assert.deepEqual(T.readPrompted(storage), [])
+  } finally {
+    cleanup()
+  }
+})
+
+test('re-injecting the overlay re-evaluates controllers and resumes the queued prompt for a mounted session', async () => {
+  const { fixture, dialogState, row, storage, cleanup } = makeOverlayLifecycleFixture()
+  try {
+    row.attach()
+    await waitFor(() => dialogState().current !== null)
+    assert.equal(dialogState().current.root, '/b/repo')
+
+    fixture.fireOverlayDispose()
+    assert.equal(dialogState().current, null)
+    assert.equal(dialogState().queue.length, 1)
+    assert.equal(row.useCross((value) => value).canRegister, false)
+
+    fixture.reinjectOverlay()
+    assert.equal(row.useCross((value) => value).canRegister, true)
+    await waitFor(() => dialogState().current !== null)
+    assert.equal(dialogState().current.root, '/b/repo')
+    assert.equal(dialogState().queue.length, 0)
+    assert.deepEqual(T.readPrompted(storage), [])
+  } finally {
+    cleanup()
   }
 })
