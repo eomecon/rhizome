@@ -9,10 +9,12 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 
 本插件是一个纯插件方案，不改 DSH 本体，不引入虚拟工作区或跨工作区会话归属，只增加**可见性**和**注册提示**：
 
-1. 从会话日志推断当前会话工具调用访问过哪些当前工作区之外的路径。
+1. 从会话日志推断当前会话的工具调用**尝试访问**过哪些当前工作区之外的路径。
 2. 在 Web 页面右侧 Environment 区域显示这些外部项目及访问级别（只读/读写）。
 3. 对未注册的 git 根项目，自动弹出一次确认窗，用户确认后注册为 DSH 工作区。
 4. 已注册的工作区显示其工作区标题和路径；不属于任何工作区的路径归入“其他外部路径”，不静默丢弃。
+
+访问统计口径是**尝试访问**：以 `tool/call` 事件的参数为准，不等待执行结果。调用后续成功、失败、被沙箱或审批拒绝，都会显示，因为用户需要知道模型尝试访问了什么。界面中每行的悬停说明注明“按工具调用参数统计的尝试访问”。
 
 ### 非目标
 
@@ -21,6 +23,7 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 - 不拦截、不阻止工具调用。
 - 不解析 shell 命令的路径（见限制）。
 - 不跟踪远端 execution host 上的访问（见限制）。
+- 不计入 fork 继承的旧前缀（见 4.3）。
 
 ## 2. 术语
 
@@ -39,12 +42,13 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 1. **Host 入口**（`index.js`）：注册一个 session projection，从会话日志纯函数地提取外部路径。
 2. **Client 入口**（`client.js`）：读取该 projection，对路径做项目分类，注册 Environment 行，并渲染自动注册确认窗。
 
-不新增自定义 Host Remote。Client 端只使用 DSH 现有的公开 Remote：
+不新增自定义 Host Remote。Client 端只使用 DSH 现有的公开 Remote 和服务：
 
-- `remote.directoryPicker.list(path)`：列出一个 Host 目录的直接子目录，用来在外部路径的祖先目录中查找 `.git` 目录。该能力在 Web 的目录选择器 browse 后端存在；不存在时自动降级（见 7.3）。
-- `remote.workspaceFiles.stat(sessionId, path)`：检测 `.git` 文件（git worktree / submodule 的情况）。
+- `remote.directoryPicker.list(path)`：列出一个 Host 目录的直接子目录，用来在外部路径的祖先目录中查找 `.git` 目录。该命名空间始终由 workspace-controller 生成并挂载；具体后端可能不支持列表，此时调用返回 `RemoteError("directory-picker/unavailable")`。能力不可用时的行为见 5.3。
+- `remote.workspaceFiles.stat(sessionId, path)`：检测 `.git` 文件（git worktree / submodule 的情况）。该服务对 workspace 之外的绝对路径也可只读调用。
 - `remote.workspace.create({ path })`：注册工作区。
 - `ctx.workspaces.list`：读取已注册工作区列表。
+- `ctx.remote.$host.home`：Host home 目录，用于路径缩写为 `~`；在首个连接帧到达前为 `undefined`。
 
 选择理由：projection 遵循“会话日志是唯一事实来源”，历史会话和刷新后都能还原；分类和 UI 留在 Client，不引入需要生成步骤的 Typert Remote；避免使用会向会话日志追加命令事件的 slash command 桥接。
 
@@ -63,47 +67,47 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 ```jsonc
 // state
 {
-  "root": "/home/user/projects/app",   // 规范化绝对路径；header.cwd 缺失时为 null
-  "cwd": "/home/user/projects/app",    // 下一次工具调用的本地工作目录；初始等于 root
+  "inherited": 0,                      // init 收到的 inheritedEventCount
+  "cwd": "/home/user/projects/app",    // 下一次工具调用的本地工作目录；header.cwd 缺失时为 null
   "remote": false,                     // 最近一次执行主机选择是否为远端
-  "remoteSkipped": false,              // 历史中是否出现过远端执行主机选择
-  "accesses": [                        // 外部路径，按首次出现顺序
-    { "path": "/home/user/projects/lib", "access": "read" }
-  ],
-  "truncated": false                   // accesses 是否因容量上限被截断
-}
-
-// wire view
-{
-  "root": "/home/user/projects/app",
-  "accesses": [
-    { "path": "/home/user/projects/lib", "access": "read" }
-  ],
-  "truncated": false,
-  "remoteSkipped": false
+  "view": {                            // wire view 就是 state.view，引用在内部变化时复用
+    "root": "/home/user/projects/app", // 规范化绝对路径；header.cwd 缺失时为 null
+    "accesses": [                      // 外部路径，按首次出现顺序
+      { "path": "/home/user/projects/lib", "access": "read" }
+    ],
+    "truncated": false,                // accesses 是否因容量上限被截断
+    "remoteSkipped": false             // 历史中是否出现过远端执行主机选择
+  }
 }
 ```
 
-`cwd` 和 `remote` 是内部状态，不进入 wire view。
+- wire view 是 `state.view` 本身，不包含 `inherited`、`cwd`、`remote`。
+- 折叠只改变 `cwd` 或 `remote`（而 wire 字段不变）时，必须复用同一个 `state.view` 引用，避免无意义发布。
 
 ### 4.3 折叠规则
 
 `init(header, inheritedEventCount)`：
 
+- `inherited` = `inheritedEventCount`。
 - `root`：`header.cwd` 经 `node:path` 规范化后的绝对路径；缺失或不是绝对路径时为 `null`。
 - `cwd` 初始等于 `root`。
-- `accesses` 为空，`truncated`、`remote`、`remoteSkipped` 均为 `false`。
+- `view`：`{ root, accesses: [], truncated: false, remoteSkipped: false }`。
+- `remote` = `false`。
+
+**继承前缀**：`event.seq < state.inherited` 的事件全部忽略（包括 `workspace-root/change` 和 `tool/call`）。fork 或迁移得到的会话不把来源会话的旧工具调用按新 `root` 重算，避免把旧工作区内部的访问误报成跨项目访问。只统计 fork 之后新提交的事件。
 
 `apply(state, event)` 是纯同步函数，不访问文件系统；不关心的事件必须返回原 state 引用。
 
 1. **`workspace-root/change`**
-   - `event.data.cwd` 是本地工作目录，规范化为绝对路径后更新 `state.cwd`。
-   - `event.data.host !== undefined` 表示切换到远端 execution host：`remote = true`、`remoteSkipped = true`；后续 `tool/call` 在 `remote === true` 时跳过。
-   - 不带 `host` 的事件表示回到本地：`remote = false`；`remoteSkipped` 保持历史值。
+   - `event.data.cwd` 是本地工作目录，规范化为绝对路径后更新 `state.cwd`（仅当值变化时创建新 state）。
+   - `event.data.host !== undefined` 表示切换到远端 execution host：`remote = true`；若此前 `view.remoteSkipped` 为 `false`，创建新的 `view`（复用原 `accesses` 数组）把 `remoteSkipped` 置为 `true`。
+   - 不带 `host` 的事件表示回到本地：`remote = false`；`view.remoteSkipped` 保持历史值，`view` 引用不变。
+   - 后续 `tool/call` 仅在 `remote === false` 时处理。
 
 2. **`tool/call`**
    - `event.data.arguments` 是 JSON 字符串；解析失败或不是对象时忽略。
-   - 仅当 `root !== null`、`remote === false`、`cwd !== null` 时处理。
+   - 仅当 `view.root !== null`、`remote === false`、`cwd !== null` 时处理。
+   - 记录的是**尝试访问**：只看 `tool/call` 参数，不等待也不读取 `tool/result`；失败、被拒绝的调用与成功调用同样记录。
    - 按 `event.data.name` 提取路径与访问级别：
 
      | 工具名 | 参数 | 访问级别 |
@@ -115,56 +119,99 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 
    - 其他工具（包括 `bash`、`pwsh`、`terminal`、`str_replace_editor`）一律忽略。
    - 路径解析：`file_path`、`path` 和 patch 路径都相对当前 `cwd` 解析（`node:path.resolve`）；结果必须是绝对路径。解析不到或为空时忽略该路径。
-   - 过滤：解析后的路径等于 `root` 或在 `root` 之下的，属于内部路径，忽略。判定使用路径段边界，`/a/proj2` 不属于 `/a/proj`。
-   - 去重与升级：以规范化后的绝对路径为键；首次出现加入 `accesses`；已存在时若新级别为 `write` 且旧级别为 `read`，原地升级为 `write`，并保持首次出现顺序；同一路径不重复加入。
-   - 容量：`accesses` 最多 100 条不同路径。达到上限后，忽略新的不同路径并置 `truncated = true`；仍允许把已有条目的 `read` 升级为 `write`。
+   - 过滤：解析后的路径等于 `root` 或在 `root` 之下的，属于内部路径，忽略。判定使用路径段边界，`/a/proj2` 不属于 `/a/proj`。路径比较遵循 Host 平台规则：Windows 上盘符和路径比较不区分大小写，POSIX 区分大小写。实现通过一个接受平台模式（`posix` / `win32`）的纯路径比较辅助函数完成，测试可在 Linux 上同时覆盖两种规则。
+   - 去重与升级：以规范化后的路径键（Windows 上大小写折叠）为键；首次出现加入 `view.accesses`；已存在时若新级别为 `write` 且旧级别为 `read`，原地升级为 `write`，并保持首次出现顺序；同一路径不重复加入。只有 wire view 字段变化时才创建新的 `view` 对象。
+   - 容量：`view.accesses` 最多 100 条不同路径。达到上限后，忽略新的不同路径并置 `truncated = true`；仍允许把已有条目的 `read` 升级为 `write`。
 
    `apply_patch` 只按行首前缀解析，不校验补丁其余语法；无法解析的行忽略。同一调用提取到多条路径时按它们在参数中出现的顺序依次处理。
 
-### 4.4 模块边界
+### 4.4 模块边界与异步注册
 
-Host 入口导出 `apply`、`inject` 以及测试需要的纯函数（例如折叠辅助函数、路径包含判断）。projection 注册在 `apply` 中完成，并随插件卸载释放。注册失败或缺少 `sessionProjections` 时插件不激活，不影响 DSH 其他功能。
+Host 入口以 `export async function apply(ctx)` 注册 projection：
 
-## 5. Client 端：路径分类
+- `inject = ['sessionProjections']`；在 `apply` 开头 `await ctx.sessionProjections.register({...})`。
+- `register` 返回可等待的 handle；注册失败时 rejection 从 `apply` 传播，Cordis 将插件激活标记为失败，插件不保持激活状态。不能用同步 `try/catch` 捕获。
+- 插件卸载时由插件所在的 fiber 释放注册；`apply` 不自行保留异步资源或定时器。
+- Host 入口另外导出测试需要的纯函数（折叠辅助函数、路径解析/包含/平台比较函数），不依赖 Cordis。密钥签名为 `export const inject` 与 `export async function apply`，不额外导出默认对象。
+
+注册失败或缺少 `sessionProjections` 时插件不激活，不影响 DSH 其他功能。测试中模拟 `sessionProjections.register` 返回 rejected Promise，断言 `await apply(ctx)` 被拒绝。
+
+## 5. Client 端：分类与控制器
 
 Client 不对会话事件做任何折叠，只读取 `ctx.sessions.list` 快照中 `projectionsBySession[sessionId].values.crossProjectAccess`。
 
-若该值不存在或状态为 `loading`，调用一次 `ctx.sessions.refreshProjections(sessionId)`；之后继续跟随快照变化。`state` 为 `error` 或 `migration-required` 时不显示行。
+### 5.1 服务依赖与入口
 
-### 5.1 路径匹配工具
+Client 入口返回 `{ inject, apply }`：
 
-在 `client.js` 内实现不依赖 Node 的纯函数（可单独导出用于测试）：
+- **必需服务**：`slots`、`locale`、`sessions`、`workspaces`、`remote`。Cordis 在缺少任一必需服务时不激活插件。
+- **可选能力**（通过 `ctx.get` 在运行时探测，缺失时降级）：
+  - `remote.directoryPicker` 及其 `list` 方法；
+  - `remote.workspaceFiles` 及其 `stat` 方法；
+  - `remote.workspace` 及其 `create` 方法；
+  - `ctx.remote.$host.home`（仅用于路径缩写，可为 `undefined`）；
+  - `shell.overlay` 槽位（用于注册确认窗）。
+- `sessions`、`workspaces` 的快照通过 `ctx.effect` 订阅；订阅句柄随插件卸载释放。
+
+### 5.2 路径匹配工具
+
+在 `client.js` 内实现不依赖 Node、不访问 DOM 的纯函数，并把它们暴露在 Client 工厂返回对象的 `__testing` 属性中（见 9.3）：
 
 - `normalizeAbsolute(path)`：统一分隔符，折叠 `.`、`..` 和重复分隔符；保留 POSIX 根 `/`、Windows 盘符根和 UNC 根。
 - `parentOf(path)`：返回父目录；到达根时返回自身。
-- `isWithin(root, path)`：按路径段边界判断，相对路径大小写按平台规则（Windows 盘符和路径比较不区分大小写，POSIX 区分）。
-- `matchWorkspace(path, workspaces, currentWorkspaceId)`：在所有已注册工作区中找路径最长匹配（段边界）；排除 `currentWorkspaceId` 对应的工作区。返回工作区或 `undefined`。
+- `isWithin(root, path, platform?)`：按路径段边界判断；`platform` 为 `'posix'` 或 `'win32'`，默认按路径形态判断；Windows 盘符和路径比较不区分大小写，POSIX 区分。
+- `matchWorkspace(path, workspaces, currentWorkspaceId, platform?)`：在所有已注册工作区中找路径最长匹配（段边界）；排除 `currentWorkspaceId` 对应的工作区。返回工作区或 `undefined`。
 
 当前工作区（会话所属工作区）通过 `ctx.workspaces.list` 快照中 `sessionIds` 包含该 `sessionId` 的工作区确定；找不到时不做排除。
 
-### 5.2 项目分类算法
+### 5.3 项目分类算法
 
-输入：`crossProjectAccess` 的 `root`、`accesses`、`truncated`、`remoteSkipped`；已注册工作区列表；`sessionId`。
+输入：`crossProjectAccess` 的 `root`、`accesses`、`truncated`、`remoteSkipped`；已注册工作区列表；`sessionId`；可选的 `remote.directoryPicker`、`remote.workspaceFiles`。
 
 1. 对每个 `access` 条目：
-   - 先尝试 `matchWorkspace(path, workspaces, currentWorkspaceId)`。命中则归入该已注册工作区，合并访问级别（任一 `write` 即 `write`），访问路径数加一。
+   - 先尝试 `matchWorkspace(path, workspaces, currentWorkspaceId)`。命中则归入该已注册工作区，合并访问级别（任一 `write` 即 `write`）。
    - 未命中则尝试发现 git 根：从该路径开始向上逐级检查候选目录，最多 64 级：
      - 对候选目录调用 `remote.directoryPicker.list(candidate)`；成功时检查返回的 `entries` 中是否有 `name === '.git'` 的目录项。
      - 对候选目录调用 `remote.workspaceFiles.stat(sessionId, candidate + '/.git')`；成功（普通文件存在）也算找到。
      - 任一命中即停止，该候选目录为 git 根。
-     - 候选目录不是目录、不可读或不存在时继续检查父目录；远端返回其他错误（非路径类失败）时停止该路径的向上查找。
      - `.git` 所在候选目录等于当前工作区根时不算外部项目。
-   - 找到 git 根后，归入未注册 git 项目：名称为 git 根最后一段目录名，合并访问级别、计数。
+   - **目录列表错误语义**：
+     - `directory-picker/unavailable`：该 Host 未提供可用的目录列表能力。停止整个会话的 git 根发现，进入降级状态（见 5.5），不再发起目录列表或 `stat` 调用。
+     - `directory-picker/unreadable`：候选路径不可列出或不是目录，属于路径级失败，继续检查父目录。
+     - 其他 Remote 错误：停止该路径的向上查找，该路径归入“其他外部路径”。
+   - **`stat` 错误语义**：`workspace-file/not-found`、`workspace-file/not-regular-file` 视为没有 `.git` 文件；其他错误视为没有 `.git` 文件，继续目录列表检测，不改变分类；`remote.workspaceFiles` 不可用时跳过全部 `.git` 文件检测。
+   - 找到 git 根后，归入未注册 git 项目：名称为 git 根最后一段目录名，合并访问级别。
    - 两者都未找到的路径归入“其他外部路径”，按首次出现顺序保留，最多保留 100 条不同路径。
-2. 每个已注册工作区、每个未注册 git 项目、其他外部路径分别形成一行展示条目。条目前后顺序：已注册工作区按首次命中的顺序，然后是未注册 git 项目（按首次命中顺序），最后是其他外部路径。
+2. 结果由三组有序条目组成：已注册工作区（按首次命中顺序）、未注册 git 项目（按首次命中顺序）、其他外部路径。条目不记录路径数量。
+3. 目录列表和 `stat` 结果按“候选目录”缓存于当前分类代数内；输入变化或会话控制器销毁时全部失效。并发请求上限为 4；每次分类带递增代数，过期的异步结果丢弃。
 
-目录列表和 `stat` 结果按“会话 + 候选目录”缓存，访问列表变化或会话切换时失效；并发请求上限为 4；结果带请求代数，过期的异步结果丢弃。
+### 5.4 控制器与刷新触发
 
-### 5.3 降级行为
+每个打开的会话（Environment 行被挂载时）对应一个按 `sessionId` 缓存的客户端控制器。控制器持有本会话的分类快照 store，并向行组件提供订阅入口（与 exec-host 的 `inject(sessionId) => { hooks, ensure }` 模式一致）。控制器随插件卸载释放。
 
-- `remote.directoryPicker.list` 不存在时（例如挂载了原生目录选择器），跳过 git 根发现：已注册工作区仍正常匹配，其余路径归入“其他外部路径”，不弹注册确认窗。
-- `remote.workspaceFiles.stat` 不存在或对 `.git` 文件检测失败时，不影响 `.git` 目录的检测；只可能漏掉 `.git` 文件形式的 worktree。
-- `workspaces` 服务不可用时，无法匹配已注册工作区且无法确定当前工作区；整个行不渲染。
+刷新规则：
+
+- 控制器在首次被需要时开始订阅 `ctx.sessions.list` 和 `ctx.workspaces.list`。
+- 当 `projectionsBySession[sessionId]` 缺失或 `state === 'loading'` 时，调用一次 `ctx.sessions.refreshProjections(sessionId)`；每个控制器生命周期内对同一缺失状态只调用一次，后续靠快照更新。
+- 只要 projection 的 `crossProjectAccess` 值引用变化，或工作区列表（含路径、标题、`sessionIds`）变化，就重新分类。输入未变则不重算。
+- 当工作区列表变化使某个 git 根变为已注册工作区时，对应条目从“未注册 git 项目”移到“已注册工作区”，未注册集合随之缩小；确认窗打开前再次检查当前工作区列表，已注册的根不再弹窗。
+- 快照状态包含 `phase`：`idle`、`classifying`、`ready`、`degraded`、`unavailable`。
+  - `idle`：尚未读取；行不渲染。
+  - `unavailable`：projection 缺失或状态为 `error` / `migration-required`；行不渲染。
+  - `classifying`：已同步算出已注册工作区条目，异步 git 发现进行中；行显示已注册工作区条目、`truncated` 和 `remoteSkipped` 提示，未决的外部路径暂不显示，待异步完成后再显示为未注册 git 项目或其他外部路径。
+  - `ready`：分类完成；行显示全部条目。
+  - `degraded`：目录列表能力不可用；所有未匹配已注册工作区的外部路径直接归入其他外部路径，不显示未注册 git 项目，不弹注册确认窗。
+- 输入变化产生新分类代数时：取消上一代进行中的远程请求（`AbortController`），立即发布新一代的同步阶段快照，上一代的异步结果即使晚到也丢弃。
+- 在注册确认窗触发判断中只使用 `phase === 'ready'` 的结果。
+
+### 5.5 降级规则
+
+- `remote.directoryPicker` 不存在，或其 `list` 调用返回 `directory-picker/unavailable`：进入 `degraded`；已注册工作区仍正常匹配，其余路径归入“其他外部路径”，不弹注册确认窗。该降级对整个会话控制器生效，不再重试目录列表。
+- `remote.directoryPicker` 的 `list` 返回 `directory-picker/unreadable`：路径级失败，继续向上查找父目录。
+- `remote.workspaceFiles` 不存在：跳过 `.git` 文件检测，只检测 `.git` 目录。
+- `remote.workspace` 不存在：仍显示未注册 git 项目行，但不自动弹注册确认窗，行内也不显示“注册为工作区”按钮。
+- `shell.overlay` 槽位不存在：不自动弹窗，也不显示行内注册按钮。
+- `workspaces` 服务是必需依赖；缺失时整个 Client 插件不激活（由 Cordis `inject` 决定）。
 
 ## 6. Client 端：界面与交互
 
@@ -172,32 +219,32 @@ Client 不对会话事件做任何折叠，只读取 `ctx.sessions.list` 快照�
 
 注册到 `conversation.session.panel.environment.row`，id 为 `cross-project-access.external`，order 为 5（内置项目行 order 0 之后，exec-host 行 order 10 之前），locale 命名空间为本插件。
 
-没有外部条目且 `remoteSkipped` 为 `false` 时组件返回空，不显示标题。
-
-每个条目渲染一行：
-
-- 已注册工作区：显示工作区标题；下方/同行显示缩写路径（宿主 home 缩写为 `~`，与现有行一致）；访问标签“只读”或“读写”。
-- 未注册 git 项目：显示目录名、缩写路径、访问标签，并显示“未注册”标记和一个“注册为工作区”的文本按钮；点击该按钮重新打开注册确认窗。
-- 其他外部路径：一行“其他外部路径” + 数量；旁边显示前三个缩写路径；提供 `title` 属性列出全部完整路径。
-- 条目超过 5 个时，先显示前 5 个，再显示“还有 N 个”文本；点击后展开全部。
-- `truncated === true` 时，在末尾显示“还有更多路径未列出”。
-- `remoteSkipped === true` 时，显示一行弱化的提示：“未跟踪远端执行主机上的访问”。
-
-样式使用 `--dsw-alias-*` 主题 token；不引用 Harness Client 包作为模块；图标使用内联 SVG。
+- 一个 slot entry 内渲染多个宿主样式的行；每行带 `data-session-panel-row`，内部使用 `data-row-part="body" | "icon" | "lines" | "content" | "detail" | "trailing"` 结构，沿用面板的行样式和空态隐藏逻辑。
+- 没有外部条目且 `remoteSkipped` 为 `false` 时不渲染任何行。
+- 每个条目渲染一行：
+  - 已注册工作区：显示工作区标题、缩写路径（`ctx.remote.$host.home` 可用时把 home 缩写为 `~`，否则显示完整路径）、访问标签“只读”或“读写”。
+  - 未注册 git 项目：显示目录名、缩写路径、访问标签、“未注册”标记；当 `remote.workspace` 和 `shell.overlay` 可用时显示“注册为工作区”文本按钮，点击重新打开确认窗。
+  - 其他外部路径：一行“其他外部路径” + 数量；显示前三个缩写路径；`title` 属性列出全部完整路径。
+  - 每行的 `title`/悬停说明包含“按工具调用参数统计的尝试访问”。
+- 条目超过 5 个时，只显示前 5 个，并使用 `conversation.session.panel.fold` Component Factory 渲染折叠控件（`renderFactorySlot('conversation.session.panel.fold', { expanded, label, name, onToggle })`）；遵循宿主的折叠规则：控件本身占一行，因此只在放不下的行数至少为 2 时才折叠。折叠状态保存在该会话控制器/组件本地 store 中，面板隐藏后重新显示时保留。
+- `truncated === true` 时在末尾显示“还有更多路径未列出”。
+- `remoteSkipped === true` 时显示一行弱化的提示：“未跟踪远端执行主机上的访问”。
+- 样式使用 `--dsw-alias-*` 主题 token；不引用 Harness Client 包作为模块；图标使用内联 SVG。
 
 ### 6.2 自动注册确认窗
 
-- 通过 `shell.overlay` 注册一个全局模态组件（与现有插件一致的做法），由 client 侧共享的对话框 store 驱动；同一时刻最多一个对话框，多个未注册 git 项目排队。
-- 触发条件：当前会话的 Environment 行控制器完成了分类，且存在未注册的 git 项目，且该组合 `(sessionId, gitRoot)` 尚未记录在浏览器的提示记录中。自动打开确认窗。
-- 提示记录存于 `localStorage`，键为 `dsh.crossProjectAccess.prompted.v1`，值为 `sessionId + '\0' + gitRoot` 的字符串数组，最多保留 200 条，超出时丢弃最旧记录。用户点击取消/关闭或注册成功时写入；注册失败时不写入，以便重试。
+- 通过 `shell.overlay` 注册一个全局模态组件（与现有插件一致的做法），由 client 侧共享的对话框 store 驱动；同一时刻最多一个对话框，多个未注册 git 项目排队。`shell.overlay` 不存在时禁用所有弹窗与行内注册按钮。
+- 触发条件：当前会话控制器发布 `phase === 'ready'`，存在未注册的 git 项目，该 git 根当前不在已注册工作区列表中，该组合 `(sessionId, gitRoot)` 未记录在浏览器的提示记录中，且 `remote.workspace` 可用。满足时自动打开确认窗。
+- 提示记录存于 `localStorage`，键为 `dsh.crossProjectAccess.prompted.v1`，值为 `sessionId + '\0' + gitRoot` 的字符串数组，最多保留 200 条，超出时丢弃最旧记录（按写入顺序的 FIFO）。用户点击取消/关闭或注册成功时写入；注册失败时不写入，以便重试。
 - 对话框内容：
   - 标题：“注册为工作区？”
   - 说明：显示项目目录名和完整路径，说明确认后会把它添加为 DSH 工作区；当前会话的工作目录和权限不会改变。
   - 按钮：“取消”和“注册为工作区”；注册中禁用按钮并显示忙碌文案。
   - 支持 Escape 和遮罩点击取消（仅在非忙碌时）；打开时焦点进入对话框，关闭后焦点回到触发前的位置。
 - 确认时调用 `remote.workspace.create({ path: gitRoot })`：
-  - 成功：关闭对话框，写入提示记录；工作区列表通过现有流自动更新，对应行变为已注册工作区显示。
-  - 失败：在对话框内显示本地化错误；`workspace/invalid-path`、`workspace/name-conflict` 显示对应的说明文案，其他错误显示通用失败文案和 Host 返回的消息；可重试或取消。
+  - 返回 `{ workspace, created }`。`created === true` 或 `created === false`（路径已注册）都视为已注册：关闭对话框，写入提示记录；工作区列表通过现有流更新（若 `created === false` 且列表尚未包含该工作区，按工作区列表变化触发重新分类）。
+  - 失败：在对话框内显示本地化错误。`workspace/invalid-path` 显示“该目录不能作为工作区”的说明；其他错误显示通用失败文案，并附上 Host 返回的消息。可重试或取消；失败不写提示记录。
+  - `create` 不会返回 `workspace/name-conflict`（该错误仅由重命名产生）。多个工作区可以同名：Environment 行始终同时显示标题和缩写路径，因此同名工作区不会产生歧义。
 - 确认窗依赖 Environment 行控制器处于挂载状态（Session panel 可见）。面板隐藏时不自动弹窗；面板再次打开时按上述规则补弹一次。
 
 ### 6.3 文案与本地化
@@ -208,26 +255,35 @@ Client 不对会话事件做任何折叠，只读取 `ctx.sessions.list` 快照�
 
 ## 7. 错误处理
 
-- projection 注册失败：插件不激活，记录标准插件错误，不影响其他插件。
-- 缺少 `sessionProjections`、`workspaces`、`sessions`、`remote`、`slots`、`locale` 中任一必需服务：插件对应入口不激活；Client 入口缺 `remote.directoryPicker` 时按 5.3 降级。
-- 会话没有 `cwd`：projection 不收集任何路径，wire view 的 `accesses` 为空，UI 不渲染。
-- 某个路径的目录列表或 `stat` 请求失败：不中断其他路径的分类；失败路径要么归入其他外部路径，要么跳过本次向上查找（非路径类错误）。
-- 注册失败：留在对话框内，不关闭、不写提示记录，不清空其他外部项目。
-- 插件或组件卸载：取消所有进行中的目录列表和 `stat` 请求，清空缓存与对话框队列。
+- Host：
+  - 缺少 `sessionProjections`：插件不激活（`inject` 控制）。
+  - `sessionProjections.register` 异步拒绝：`await apply` 抛出，Cordis 标记插件激活失败；同步 `try/catch` 不用于捕获。
+  - 会话没有 `cwd`（`root === null`）：projection 正常注册，wire view 的 `accesses` 为空，UI 不渲染。
+- Client：
+  - 必需服务 `slots`、`locale`、`sessions`、`workspaces`、`remote` 任一缺失：Client 插件不激活（Cordis `inject` 控制）。
+  - `remote.directoryPicker` 缺失或返回 `directory-picker/unavailable`：按 5.5 降级。
+  - 路径级目录列表失败：不中断其他路径的分类。
+  - `remote.workspaceFiles` 失败：不影响 `.git` 目录检测。
+  - 注册失败：留在对话框内，不关闭、不写提示记录，不清空其他外部项目。
+  - 异步分类期间输入变化或卸载：取消进行中的请求，丢弃过期代数结果，不发布陈旧快照。
+  - 插件卸载：释放 sessions/workspaces 订阅，取消远程请求，清空控制器、缓存和对话框队列。
 
 ## 8. 已知限制
 
 1. **不解析 shell 命令**：`bash`、`pwsh`、`terminal` 等工具的 `command` 文本不做路径提取，因此 shell 里的跨项目读写不会显示。这是首版最大的漏报来源。
 2. **只处理顶层 `tool/call`**：子代理会话、嵌套 `tool/ptc-dispatch`、其他不经过 `tool/call` 的工具执行不会计入。
-3. **远端 execution host 不跟踪**：出现过 `workspace-root/change` 带 `host` 选择时，该段期间的访问被跳过，UI 显示弱化提示；只看到本地记录的访问。
-4. **路径为词法规范化**：projection 用 `node:path` 做词法规范化，不解析符号链接；已注册工作区的最终匹配依赖客户端路径比较和目录列表返回的路径。
-5. **只读访问不受限制**：插件只展示事实；读跨项目文件不会因此被阻止或要求审批。
-6. **自动弹窗依赖 Session panel 挂载**：面板不可见时不弹窗，面板显示时补弹。
-7. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示。
+3. **尝试而非结果**：显示的是工具调用参数中的尝试访问，不代表访问成功；失败的调用也会显示。
+4. **不计继承前缀**：fork/迁移会话的继承事件（`seq < inheritedEventCount`）全部忽略，只统计 fork 之后的访问。
+5. **远端 execution host 不跟踪**：出现过 `workspace-root/change` 带 `host` 选择时，该段期间的访问被跳过，UI 显示弱化提示；只看到本地记录的访问。
+6. **路径为词法规范化**：projection 用 `node:path` 做词法规范化，不解析符号链接；已注册工作区的最终匹配依赖客户端路径比较和目录列表返回的路径。
+7. **git 根发现依赖 Host 目录列表能力**：原生目录选择器或其他不提供 `directoryPicker/list` 的后端会退化为不识别未注册 git 项目（全部归入其他外部路径，且不弹注册窗）。
+8. **只读访问不受限制**：插件只展示事实；读跨项目文件不会因此被阻止或要求审批。
+9. **自动弹窗依赖 Session panel 挂载**：面板不可见时不弹窗，面板显示时补弹。
+10. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示。
 
 ## 9. 测试计划
 
-全部测试用 `node --test packages/*/test/*.test.js` 运行，不依赖浏览器。
+全部测试用 `node --test packages/*/test/*.test.js` 运行，不依赖浏览器或 DOM。
 
 ### 9.1 Host projection 测试
 
@@ -238,8 +294,11 @@ Client 不对会话事件做任何折叠，只读取 `ctx.sessions.list` 快照�
 - 容量 100：第 101 条不同路径被忽略并置 `truncated`，已有条目的 read→write 升级仍生效。
 - 非法 JSON 参数、缺失字段、非字符串路径、未知工具均不改变状态；不相关事件返回同一 state 引用。
 - `header.cwd` 缺失时 wire view 的 `accesses` 为空。
-- `workspace-root/change` 带 `host` 置 `remote`/`remoteSkipped` 并跳过远端期间的工具调用；回到本地后继续收集；`remoteSkipped` 保持为 true。
-- wire view 不包含内部字段 `cwd`、`remote`。
+- `workspace-root/change` 带 `host` 置 `remote` 和 `view.remoteSkipped` 并跳过远端期间的工具调用；回到本地后继续收集；`remoteSkipped` 保持为 true；仅 `cwd`/`remote` 变化时 `view` 引用保持不变。
+- `seq < inheritedEventCount` 的继承事件不参与折叠，`root` 以 header.cwd 为准，fork 之后的访问才被记录。
+- Windows 规则测试通过纯 helper 显式传入 `win32` 平台模式，覆盖大小写不敏感的包含判定和去重键。
+- 尝试语义：只有 `tool/call`、没有对应 `tool/result` 的事件也记录；不因后续结果事件改变。
+- 异步注册：`apply` 等待 `sessionProjections.register`；模拟 rejected Promise 时断言 `await apply(ctx)` 被拒绝。
 
 ### 9.2 Client 纯函数测试
 
@@ -251,19 +310,34 @@ Client 不对会话事件做任何折叠，只读取 `ctx.sessions.list` 快照�
 
 ### 9.3 Client 控制器与 UI 测试
 
+**模块加载边界**：`client.js` 保持 DSH Web 的自包含模块格式 `window.__ModuleLoader__.load({ id, factory(require) { ... } })`，不导出 ESM。Node 测试用测试桩加载它：
+
+1. 设置 `globalThis.window = { __ModuleLoader__: { load(def) { captured = def } } }`，然后导入 `client.js`（利用动态 import 的副作用执行注册）。
+2. 调用 `captured.factory(requireStub)` 得到插件对象；`requireStub` 对 `'react'` 返回轻量 stub（提供 `createElement` 以及组件用到的 `useState`/`useEffect`/`useRef`/`useSyncExternalStore` 最小实现），其余模块不在测试中使用。
+3. 插件对象除 `inject`、`apply` 外附带 `__testing` 属性，暴露 `normalizeAbsolute`、`parentOf`、`isWithin`、`matchWorkspace`、分类函数、控制器工厂、视图模型构建函数和 React 组件函数。DSH 的模块加载器只读取 `inject`/`apply`，忽略额外属性。
+4. 测试不启动浏览器、不挂载真实 DOM；UI 测试断言视图模型和用 stub React 构造的元素树/字符串结果。
+
+用例：
+
 - 通过模拟的 slots、sessions、workspaces、remote 服务验证：
-  - projection 快照更新驱动重新分类；
-  - Environment 行按 order 5 注册，无数据时渲染空；
-  - 未注册 git 项目自动弹窗一次，记住已提示的组合，取消后不再弹；
-  - 确认注册调用 `workspace.create({ path })`，成功后关闭并更新展示；失败时保留弹窗并显示错误，允许重试；
-  - `directoryPicker.list` 缺失时降级为其他外部路径且不弹窗；
-  - 卸载时取消请求、清理对话框和缓存。
-- 测试以 React 组件的实际输出或轻量渲染断言为准，不依赖浏览器环境。
+  - projection 快照更新驱动重新分类；工作区列表变化（新增、移除、标题/路径变化）驱动重新分类；
+  - 行按 order 5 注册，无数据时渲染空；`phase` 为 `unavailable` 时不渲染；
+  - `classifying` 阶段只显示已注册工作区条目，未决路径暂不显示；`ready` 阶段显示全部；
+  - 未注册 git 项目自动弹窗一次，记住已提示的组合，取消后不再弹；从行内按钮可重新打开确认窗；
+  - 确认注册调用 `workspace.create({ path })`：`created: true` 与 `created: false` 都关闭对话框并写提示记录；失败时保留弹窗、显示错误并可重试、不写提示记录；
+  - 弹窗打开前检查工作区列表，已注册的 git 根不弹；
+  - Escape、遮罩点击（非忙碌）取消并写提示记录；忙碌时不关闭；
+  - `localStorage` 中提示记录超过 200 条时按 FIFO 淘汰最旧；
+  - `directoryPicker.list` 返回 `directory-picker/unavailable` 时进入 `degraded`，不再请求，不弹窗；返回 `directory-picker/unreadable` 时继续向上；
+  - `remote.workspaceFiles` 缺失时只检测 `.git` 目录；`.git` 文件形式（`stat` 成功）也能发现 git 根；
+  - `remote.workspace` 缺失时不弹窗且无注册按钮；`shell.overlay` 槽位缺失时同样禁用弹窗与注册按钮；
+  - 并发上限 4；输入变化取消旧请求并丢弃旧代数结果；
+  - 会话切换使用独立控制器且缓存隔离；插件卸载时取消请求、取消订阅、清理对话框和缓存。
 
 ### 9.4 包级检查
 
 - 现有迁移插件测试保持通过。
-- 插件 card 的 locale JSON 能解析，`meta.title`/`meta.description` 存在；`package.json` 的 `files`、exports、`dsh.bundle.patch` 和 `dsh.client` 完整。
+- 插件 card 的 locale JSON 能解析，`meta.title`/`meta.description` 存在；`package.json` 的 `files`、exports、`dsh.bundle.patch`、`dsh.client`（含 `inject` 列表）和 `engines.dsh` 完整。
 - README 与 README.zh 描述实际行为、安装方式和限制。
 
 ## 10. 交付物
@@ -285,4 +359,9 @@ packages/cross-project-access/
 docs/superpowers/specs/2026-12-16-cross-project-access-design.md
 ```
 
-仓库根 README 与 README.zh 的插件列表增加本插件条目。`package.json` 的 `dependencies` 增加与 DSH 同版本的 `zod`，测试所需的模拟不引入其他运行时依赖。
+- `package.json`：
+  - `type: "module"`；`exports` 包含 `.`、`./client`、`./locale/*.json`、`./icon`；`files` 列出运行时文件、locale、icon 和 README。
+  - `engines.dsh`: `^0.3.0-rc.2`。
+  - `dsh.bundle.patch` 指向 `./cordis.patch.yml`；`dsh.client.platform: "web"`，`dsh.client.inject` 至少包含 `@deepseek-ai/dsh-api-remotes`、`@deepseek-ai/dsh-api-session-controller`、`@deepseek-ai/dsh-api-workspace-controller`、`@deepseek-ai/dsh-api-workspace-files`、`@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-session-panel`，用于控制加载顺序。
+  - `dependencies` 增加与 DSH 同版本的 `zod`（`4.6.6`）；测试不引入其他运行时依赖。
+- 仓库根 README 与 README.zh 的插件列表增加本插件条目。
