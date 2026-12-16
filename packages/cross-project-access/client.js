@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
       'note.truncated': '还有更多路径未列出',
       'fold.more': '还有 {count} 个',
       'fold.less': '收起',
-      'fold.name': '跨项目访问条目',
+      'fold.name': '{label}：跨项目访问条目',
       'dialog.title': '注册为工作区？',
       'dialog.description': '会话访问了未注册的 Git 项目 {name}（{path}）。确认后会把它添加为 DSH 工作区；当前会话的工作目录和权限不会改变。',
       'dialog.cancel': '取消',
@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
       'note.truncated': 'More paths are not listed',
       'fold.more': '{count} more',
       'fold.less': 'Show less',
-      'fold.name': 'Cross-project access items',
+      'fold.name': '{label}: cross-project access items',
       'dialog.title': 'Register as workspace?',
       'dialog.description': 'The session accessed unregistered Git project {name} ({path}). Confirming adds it as a DSH workspace; this session’s working directory and permissions stay unchanged.',
       'dialog.cancel': 'Cancel',
@@ -1226,9 +1226,8 @@ window.__ModuleLoader__.load({
     }
 
     function EnvironmentRow(props) {
-      const { useCross, ensure, attach, detach, setExpanded, openRegister, t, renderFactorySlot } = props
+      const { useCross, attach, detach, setExpanded, openRegister, t, renderFactorySlot } = props
       const snapshot = useCross((value) => value)
-      ensure()
       React.useEffect(() => {
         attach()
         return () => detach()
@@ -1243,10 +1242,11 @@ window.__ModuleLoader__.load({
         children.push(renderRow(row, { t, canRegister: snapshot.canRegister, openRegister }))
       }
       if (fold) {
+        const label = snapshot.expanded ? t('fold.less') : t('fold.more', { count: rows.length - 5 })
         children.push(renderFactorySlot('conversation.session.panel.fold', {
           expanded: !!snapshot.expanded,
-          label: snapshot.expanded ? t('fold.less') : t('fold.more', { count: rows.length - 5 }),
-          name: t('fold.name'),
+          label,
+          name: t('fold.name', { label }),
           onToggle: () => setExpanded(!snapshot.expanded),
         }))
       }
@@ -1269,19 +1269,42 @@ window.__ModuleLoader__.load({
         if (dialogRef.current && typeof dialogRef.current.focus === 'function') dialogRef.current.focus()
         return () => {
           const previous = previousFocus.current
-          if (previous && typeof previous.focus === 'function') previous.focus()
+          if (previous && previous.isConnected !== false && typeof previous.focus === 'function') previous.focus()
         }
       }, [currentKey])
       React.useEffect(() => {
         if (current === null || typeof document === 'undefined') return
         const onKeyDown = (event) => {
-          if (event.key === 'Escape' && current.busy !== true) {
+          if (event.key === 'Escape') {
             event.preventDefault()
-            cancel()
+            event.stopPropagation()
+            if (current.busy !== true) cancel()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const root = dialogRef.current
+          if (root === null || typeof root.querySelectorAll !== 'function') return
+          const focusable = Array.from(
+            root.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])'),
+          )
+          if (focusable.length === 0) {
+            event.preventDefault()
+            if (typeof root.focus === 'function') root.focus()
+            return
+          }
+          const first = focusable[0]
+          const last = focusable[focusable.length - 1]
+          const active = document.activeElement
+          if (event.shiftKey && (active === first || active === root)) {
+            event.preventDefault()
+            if (typeof last.focus === 'function') last.focus()
+          } else if (!event.shiftKey && active === last) {
+            event.preventDefault()
+            if (typeof first.focus === 'function') first.focus()
           }
         }
-        document.addEventListener('keydown', onKeyDown)
-        return () => document.removeEventListener('keydown', onKeyDown)
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => document.removeEventListener('keydown', onKeyDown, true)
       }, [currentKey, current ? current.busy : false, cancel])
       if (current === null) return null
       return h(React.Fragment, null,
@@ -1300,11 +1323,13 @@ window.__ModuleLoader__.load({
             role: 'dialog',
             'aria-modal': 'true',
             'aria-labelledby': 'dsh-cpa-dialog-title',
+            'aria-describedby': 'dsh-cpa-dialog-desc',
+            'aria-busy': current.busy === true,
             tabIndex: -1,
             ref: dialogRef,
           },
             h('h2', { id: 'dsh-cpa-dialog-title', className: 'dsh-cpa-title' }, t('dialog.title')),
-            h('p', { className: 'dsh-cpa-desc' },
+            h('p', { id: 'dsh-cpa-dialog-desc', className: 'dsh-cpa-desc' },
               t('dialog.description', { name: current.name, path: current.root })),
             current.error ? h('p', { className: 'dsh-cpa-error', role: 'alert' }, current.error) : null,
             h('div', { className: 'dsh-cpa-actions' },

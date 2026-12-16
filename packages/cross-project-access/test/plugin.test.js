@@ -10,6 +10,7 @@ globalThis.window = {
   },
 }
 
+let effectCapture = null
 const reactStub = {
   Fragment: Symbol('Fragment'),
   createElement(type, props, ...children) {
@@ -18,7 +19,9 @@ const reactStub = {
   useState(initial) {
     return [typeof initial === 'function' ? initial() : initial, () => {}]
   },
-  useEffect() {},
+  useEffect(effect) {
+    if (effectCapture !== null) effectCapture.push(effect)
+  },
   useRef(value) {
     return { current: value }
   },
@@ -918,6 +921,7 @@ test('controller skips reclassification when inputs are unchanged', async () => 
 const tf = (key, params) => {
   if (key === 'other.label') return key + ':' + params.count
   if (key === 'fold.more') return key + ':' + params.count
+  if (key === 'fold.name') return key + ':' + params.label
   if (key === 'dialog.description') return key + ':' + params.name + ':' + params.path
   return key
 }
@@ -1017,6 +1021,7 @@ test('EnvironmentRow folds at seven rows and leaves six rows unfolded', () => {
   assert.equal(seven.calls.fold.length, 1)
   assert.equal(seven.calls.fold[0].slot, 'conversation.session.panel.fold')
   assert.equal(seven.calls.fold[0].props.label, 'fold.more:2')
+  assert.equal(seven.calls.fold[0].props.name, 'fold.name:fold.more:2')
   assert.equal(seven.calls.fold[0].props.expanded, false)
   seven.calls.fold[0].props.onToggle()
   assert.deepEqual(seven.calls.expanded, [true])
@@ -1025,6 +1030,7 @@ test('EnvironmentRow folds at seven rows and leaves six rows unfolded', () => {
   const expandedRows = findNodes(expanded.element, (node) => node.props && node.props['data-session-panel-row'] === '')
   assert.equal(expandedRows.length, 7)
   assert.equal(expanded.calls.fold[0].props.label, 'fold.less')
+  assert.equal(expanded.calls.fold[0].props.name, 'fold.name:fold.less')
   assert.equal(expanded.calls.fold[0].props.expanded, true)
 })
 
@@ -1080,4 +1086,375 @@ test('RegistrationOverlay renders the dialog and cancel records the prompt', () 
   assert.equal(pm.store.get().current, null)
   assert.deepEqual(T.readPrompted(storage), ['s1\0/b/repo'])
   assert.equal(T.RegistrationOverlay({ dialog: pm.store, confirm: pm.confirm, cancel: pm.cancel, t: tf }), null)
+})
+
+function captureEffects() {
+  const effects = []
+  effectCapture = effects
+  return {
+    effects,
+    run() {
+      const cleanups = []
+      for (const effect of effects) {
+        const cleanup = effect()
+        if (typeof cleanup === 'function') cleanups.push(cleanup)
+      }
+      return cleanups
+    },
+    stop() { effectCapture = null },
+  }
+}
+
+function installDocument() {
+  const previous = globalThis.document
+  const listeners = []
+  const documentStub = {
+    activeElement: null,
+    addEventListener(type, listener, capture) {
+      listeners.push({ type, listener, capture })
+    },
+    removeEventListener(type, listener, capture) {
+      const index = listeners.findIndex((entry) =>
+        entry.type === type && entry.listener === listener && entry.capture === capture)
+      if (index >= 0) listeners.splice(index, 1)
+    },
+  }
+  globalThis.document = documentStub
+  return {
+    document: documentStub,
+    listeners,
+    restore() {
+      if (previous === undefined) delete globalThis.document
+      else globalThis.document = previous
+    },
+  }
+}
+
+function keyEvent(key, options = {}) {
+  return {
+    key,
+    shiftKey: options.shiftKey === true,
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true },
+    stopPropagation() { this.stopped = true },
+  }
+}
+
+function makeOverlayPrompt(remote) {
+  const storage = memoryStorage()
+  const pm = T.createPromptManager({
+    storage,
+    t: tf,
+    getRemote: () => remote,
+    isOverlayAvailable: () => true,
+    isRegistered: () => false,
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  return { storage, pm }
+}
+
+function openOverlay(pm, overrides = {}) {
+  const element = T.RegistrationOverlay({
+    dialog: pm.store,
+    confirm: pm.confirm,
+    cancel: pm.cancel,
+    t: tf,
+    ...overrides,
+  })
+  const dialog = findNodes(element, (node) => node.props && node.props.role === 'dialog')[0]
+  const overlay = findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-root')[0]
+  return { element, dialog, overlay }
+}
+
+test('EnvironmentRow subscribes before attach so missing directoryPicker still renders degraded rows', async () => {
+  const fixture = makeControllerFixture({
+    view: {
+      root: '/a/proj',
+      accesses: [{ path: '/b/x', access: 'read' }],
+      truncated: false,
+      remoteSkipped: false,
+    },
+    picker: undefined,
+  })
+  const controller = T.createSessionController(fixture.ctx, 's1', fixture.prompts)
+  const face = controller.face()
+  let ensureCalls = 0
+  const props = {
+    ...face,
+    useCross: (selector) => face.useCross(selector),
+    ensure: () => {
+      ensureCalls += 1
+      return face.ensure()
+    },
+    setExpanded() {},
+    openRegister() {},
+    t: tf,
+    renderFactorySlot() { return null },
+  }
+  const capture = captureEffects()
+  let element
+  try {
+    element = T.EnvironmentRow(props)
+    capture.stop()
+    assert.equal(element, null)
+    assert.equal(ensureCalls, 0, 'render must not call ensure')
+    assert.equal(controller.store.get().phase, 'idle')
+  } finally {
+    capture.stop()
+  }
+  assert.equal(capture.effects.length, 2, 'subscription effect precedes attach effect')
+  const cleanups = capture.run()
+  try {
+    assert.equal(fixture.sessionsList.listenerCount(), 1)
+    await waitFor(() => controller.store.get().phase === 'degraded')
+    assert.deepEqual(controller.store.get().other, ['/b/x'])
+    assert.equal(controller.isMounted(), true)
+    const next = captureEffects()
+    let rendered
+    try {
+      rendered = T.EnvironmentRow(props)
+    } finally {
+      next.stop()
+    }
+    const rows = findNodes(rendered, (node) => node.props && node.props['data-session-panel-row'] === '')
+    assert.equal(rows.length, 1)
+    assert.match(textOf(rendered), /other\.label:1/)
+    assert.match(textOf(rendered), /\/b\/x/)
+  } finally {
+    for (const cleanup of cleanups) cleanup()
+    controller.dispose()
+  }
+})
+
+test('RegistrationOverlay handles Escape in capture phase and cancels an idle prompt', () => {
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  const { storage, pm } = makeOverlayPrompt(remote)
+  let cancelCalls = 0
+  const cancel = () => {
+    cancelCalls += 1
+    pm.cancel()
+  }
+  const harness = installDocument()
+  const effects = captureEffects()
+  let cleanups = []
+  try {
+    openOverlay(pm, { cancel })
+    effects.stop()
+    cleanups = effects.run()
+    const entry = harness.listeners.find((item) => item.type === 'keydown')
+    assert.ok(entry)
+    assert.equal(entry.capture, true)
+    const event = keyEvent('Escape')
+    entry.listener(event)
+    assert.equal(event.prevented, true)
+    assert.equal(event.stopped, true)
+    assert.equal(cancelCalls, 1)
+    assert.equal(pm.store.get().current, null)
+    assert.deepEqual(T.readPrompted(storage), ['s1\0/b/repo'])
+  } finally {
+    effects.stop()
+    for (const cleanup of cleanups) cleanup()
+    harness.restore()
+  }
+})
+
+test('RegistrationOverlay keeps a busy prompt open on Escape', async () => {
+  let resolveCreate
+  const pending = new Promise((resolve) => { resolveCreate = resolve })
+  const { pm } = makeOverlayPrompt({ create() { return pending } })
+  const confirming = pm.confirm()
+  let cancelCalls = 0
+  const cancel = () => {
+    cancelCalls += 1
+    pm.cancel()
+  }
+  const harness = installDocument()
+  const effects = captureEffects()
+  let cleanups = []
+  try {
+    openOverlay(pm, { cancel })
+    effects.stop()
+    cleanups = effects.run()
+    const entry = harness.listeners.find((item) => item.type === 'keydown')
+    assert.ok(entry)
+    assert.equal(entry.capture, true)
+    const event = keyEvent('Escape')
+    entry.listener(event)
+    assert.equal(event.prevented, true)
+    assert.equal(event.stopped, true)
+    assert.equal(cancelCalls, 0)
+    assert.equal(pm.store.get().current.busy, true)
+    assert.equal(pm.store.get().current.sessionId, 's1')
+  } finally {
+    effects.stop()
+    for (const cleanup of cleanups) cleanup()
+    harness.restore()
+  }
+  resolveCreate({ ok: true, value: { created: true } })
+  await confirming
+})
+
+test('RegistrationOverlay renders busy and error states with disabled buttons and ARIA links', async () => {
+  let resolveCreate
+  const pending = new Promise((resolve) => { resolveCreate = resolve })
+  const busy = makeOverlayPrompt({ create() { return pending } })
+  const confirming = busy.pm.confirm()
+  const busyView = openOverlay(busy.pm)
+  assert.ok(busyView.dialog)
+  assert.equal(busyView.dialog.props['aria-modal'], 'true')
+  assert.equal(busyView.dialog.props['aria-labelledby'], 'dsh-cpa-dialog-title')
+  assert.equal(busyView.dialog.props['aria-describedby'], 'dsh-cpa-dialog-desc')
+  assert.equal(busyView.dialog.props['aria-busy'], true)
+  const busyTitle = findNodes(busyView.element, (node) => node.props && node.props.id === 'dsh-cpa-dialog-title')[0]
+  assert.equal(textOf(busyTitle), 'dialog.title')
+  const busyDesc = findNodes(busyView.element, (node) => node.props && node.props.id === 'dsh-cpa-dialog-desc')[0]
+  assert.equal(textOf(busyDesc), 'dialog.description:repo:/b/repo')
+  const busyButtons = findNodes(busyView.element, (node) => node.type === 'button')
+  assert.equal(busyButtons.length, 2)
+  assert.equal(busyButtons.every((button) => button.props.disabled === true), true)
+  assert.ok(busyButtons.some((button) => textOf(button) === 'dialog.busy'))
+  assert.ok(busyButtons.some((button) => textOf(button) === 'dialog.cancel'))
+  resolveCreate({ ok: true, value: { created: true } })
+  await confirming
+
+  const failed = makeOverlayPrompt({
+    async create() { return { ok: false, error: { code: 'workspace/invalid-path' } } },
+  })
+  await failed.pm.confirm()
+  const errorView = openOverlay(failed.pm)
+  assert.ok(errorView.dialog)
+  assert.equal(errorView.dialog.props['aria-busy'], false)
+  assert.equal(errorView.dialog.props['aria-describedby'], 'dsh-cpa-dialog-desc')
+  const errorNode = findNodes(errorView.element, (node) => node.props && node.props.role === 'alert')[0]
+  assert.ok(errorNode)
+  assert.equal(textOf(errorNode), 'error.invalidPath')
+  const errorButtons = findNodes(errorView.element, (node) => node.type === 'button')
+  assert.equal(errorButtons.every((button) => button.props.disabled === false), true)
+  assert.ok(errorButtons.some((button) => textOf(button) === 'dialog.confirm'))
+})
+
+test('RegistrationOverlay cancels on backdrop click only when idle', async () => {
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  const idle = makeOverlayPrompt(remote)
+  const idleView = openOverlay(idle.pm)
+  assert.ok(idleView.overlay)
+  idleView.overlay.props.onMouseDown({ target: {}, currentTarget: idleView.overlay })
+  assert.notEqual(idle.pm.store.get().current, null)
+  idleView.overlay.props.onMouseDown({ target: idleView.overlay, currentTarget: idleView.overlay })
+  assert.equal(idle.pm.store.get().current, null)
+  assert.deepEqual(T.readPrompted(idle.storage), ['s1\0/b/repo'])
+
+  let resolveCreate
+  const pending = new Promise((resolve) => { resolveCreate = resolve })
+  const busy = makeOverlayPrompt({ create() { return pending } })
+  const confirming = busy.pm.confirm()
+  let cancelCalls = 0
+  const cancel = () => {
+    cancelCalls += 1
+    busy.pm.cancel()
+  }
+  const busyView = openOverlay(busy.pm, { cancel })
+  busyView.overlay.props.onMouseDown({ target: busyView.overlay, currentTarget: busyView.overlay })
+  assert.equal(cancelCalls, 0)
+  assert.equal(busy.pm.store.get().current.busy, true)
+  resolveCreate({ ok: true, value: { created: true } })
+  await confirming
+})
+
+test('RegistrationOverlay traps Tab focus inside the dialog and restores focus', () => {
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  const { pm } = makeOverlayPrompt(remote)
+  const harness = installDocument()
+  const previous = {
+    focused: 0,
+    isConnected: true,
+    focus() { previous.focused += 1 },
+  }
+  harness.document.activeElement = previous
+  const first = {
+    focused: 0,
+    isConnected: true,
+    focus() {
+      first.focused += 1
+      harness.document.activeElement = first
+    },
+  }
+  const last = {
+    focused: 0,
+    isConnected: true,
+    focus() {
+      last.focused += 1
+      harness.document.activeElement = last
+    },
+  }
+  const root = {
+    focused: 0,
+    focus() {
+      root.focused += 1
+      harness.document.activeElement = root
+    },
+    querySelectorAll() { return [first, last] },
+  }
+  const effects = captureEffects()
+  let cleanups = []
+  try {
+    const view = openOverlay(pm)
+    effects.stop()
+    view.dialog.props.ref.current = root
+    cleanups = effects.run()
+    assert.equal(harness.document.activeElement, root)
+    assert.equal(root.focused, 1)
+    const entry = harness.listeners.find((item) => item.type === 'keydown')
+    assert.equal(entry.capture, true)
+
+    harness.document.activeElement = last
+    const forward = keyEvent('Tab')
+    entry.listener(forward)
+    assert.equal(forward.prevented, true)
+    assert.equal(first.focused, 1)
+    assert.equal(harness.document.activeElement, first)
+
+    harness.document.activeElement = first
+    const backward = keyEvent('Tab', { shiftKey: true })
+    entry.listener(backward)
+    assert.equal(backward.prevented, true)
+    assert.equal(last.focused, 1)
+    assert.equal(harness.document.activeElement, last)
+
+    harness.document.activeElement = root
+    const fromRoot = keyEvent('Tab', { shiftKey: true })
+    entry.listener(fromRoot)
+    assert.equal(fromRoot.prevented, true)
+    assert.equal(last.focused, 2)
+  } finally {
+    effects.stop()
+    for (const cleanup of cleanups) cleanup()
+    harness.restore()
+  }
+  assert.equal(previous.focused, 1)
+})
+
+test('RegistrationOverlay skips focus restore when the previous focus is disconnected', () => {
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  const { pm } = makeOverlayPrompt(remote)
+  const harness = installDocument()
+  const previous = {
+    focused: 0,
+    isConnected: false,
+    focus() { previous.focused += 1 },
+  }
+  harness.document.activeElement = previous
+  const effects = captureEffects()
+  let cleanups = []
+  try {
+    openOverlay(pm)
+    effects.stop()
+    cleanups = effects.run()
+  } finally {
+    effects.stop()
+    for (const cleanup of cleanups) cleanup()
+    harness.restore()
+  }
+  assert.equal(previous.focused, 0)
 })
