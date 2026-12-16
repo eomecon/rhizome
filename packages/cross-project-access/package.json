@@ -37,7 +37,9 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
-    "README.zh.md"
+    "README.zh.md",
+    "client.mermaid.js",
+    "LICENSE"
   ],
   "engines": {
     "dsh": "^0.3.0-rc.2"
@@ -61,8 +63,19 @@
         "@deepseek-ai/dsh-client-ui-session-panel",
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-sidebar-files",
-        "@deepseek-ai/dsh-client-ui-sidebar-right"
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-api-terminal-controller",
+        "@deepseek-ai/dsh-client-ui-sidebar-terminal",
+        "@deepseek-ai/dsh-client-ui-theme",
+        "@deepseek-ai/dsh-client-shortcuts"
       ]
     }
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "mermaid": "^12.4.1"
+  },
+  "scripts": {
+    "build:mermaid": "node scripts/build-mermaid.mjs"
   }
 }

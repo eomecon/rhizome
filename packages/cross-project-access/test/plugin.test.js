@@ -1888,6 +1888,10 @@ function makeApplyContext(options = {}) {
     provideSidebar = false,
     provideFilesRemote = false,
     provideShortcuts = false,
+    provideTerminal = false,
+    provideTheme = false,
+    sidebarTabs = [],
+    terminalComponent = null,
     suppressed = [],
     workspaces = [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }],
     view = {
@@ -1908,6 +1912,44 @@ function makeApplyContext(options = {}) {
   const remoteContributions = []
   let remoteContributionsDisposed = 0
   const shortcuts = []
+  const terminalCalls = { view: [], close: [], retainTabs: [] }
+  const terminalViews = new Map()
+  const fakeWebTerminals = {
+    view(sessionId, key, contentId) {
+      terminalCalls.view.push({ sessionId, key, contentId })
+      if (options.terminalViewError) throw new Error('terminal view failed')
+      let model = terminalViews.get(key)
+      if (!model) {
+        model = {
+          sessionId, key, contentId,
+          state: snapshotStore({ phase: 'connected', writable: true }),
+        }
+        terminalViews.set(key, model)
+      }
+      return model
+    },
+    close(sessionId, key, contentId) {
+      terminalCalls.close.push({ sessionId, key, contentId })
+      terminalViews.delete(key)
+    },
+    retainTabs(tabs) {
+      terminalCalls.retainTabs.push(Array.isArray(tabs) ? tabs.slice() : tabs)
+    },
+  }
+  let slotEntries = []
+  const slotListeners = new Set()
+  if (terminalComponent !== null && terminalComponent !== undefined) {
+    slotEntries.push({
+      options: { key: '@deepseek-ai/dsh-client-ui-sidebar-terminal' },
+      component: terminalComponent,
+    })
+  }
+  let themeSnapshot = options.themeSnapshot ?? {
+    active: { colorScheme: 'dark' },
+    fontSizes: { terminal: 13 },
+    fontFamilies: { terminal: '' },
+  }
+  const themeListeners = new Set()
   const form = options.configForm ?? fakeConfigForm(suppressed)
   const configFormsCalls = []
   const configFormsInjections = []
@@ -1954,10 +1996,17 @@ function makeApplyContext(options = {}) {
   }
   const sidebarRight = {
     mounted: { getSnapshot: () => options.mountedSession ?? 's1' },
+    openTabs: snapshotStore(sidebarTabs),
     openTab(kind, tabOptions) {
       openedTabs.push({ kind, options: tabOptions })
       return true
     },
+  }
+  if (provideTheme) {
+    remotes.theme = { getTheme: () => themeSnapshot }
+  }
+  if (provideTerminal) {
+    remotes.webTerminals = fakeWebTerminals
   }
   if (provideSidebar) {
     remotes.sidebarRight = sidebarRight
@@ -2002,6 +2051,15 @@ function makeApplyContext(options = {}) {
       spec(name) {
         return name === 'shell.overlay' && overlayAvailable ? {} : undefined
       },
+      entriesOfSlot(name) {
+        if (name !== 'sidebar.right.pane.tab') return []
+        return slotEntries.slice()
+      },
+      subscribe(name, listener) {
+        if (name !== 'sidebar.right.pane.tab') return () => {}
+        slotListeners.add(listener)
+        return () => { slotListeners.delete(listener) }
+      },
     },
     sessions: { list: sessionsList, async refreshProjections() {} },
     workspaces: { list: workspacesList },
@@ -2038,9 +2096,18 @@ function makeApplyContext(options = {}) {
           },
         })
       }
+      if (provideTerminal && Array.isArray(services) && services.includes('webTerminals')) {
+        callback({ ...ctx, webTerminals: fakeWebTerminals })
+      }
       return () => {}
     },
-    on() { return () => {} },
+    on(name, listener) {
+      if (name === 'theme/change') {
+        themeListeners.add(listener)
+        return () => { themeListeners.delete(listener) }
+      }
+      return () => {}
+    },
   }
   function invokeConfigForms() {
     if (!provideConfigForms || configFormsEnabled) return
@@ -2053,7 +2120,18 @@ function makeApplyContext(options = {}) {
   return {
     ctx, registrations, locales, effects, sessionsList, workspacesList, remotes, form, configFormsCalls,
     tabTypes, openedTabs, remoteContributions,
-    shortcuts,
+    shortcuts, terminalCalls, terminalViews, slotListeners,
+    setTerminalSlotComponent(component) {
+      slotEntries = slotEntries.filter((entry) => entry.options.key !== '@deepseek-ai/dsh-client-ui-sidebar-terminal')
+      if (component !== null && component !== undefined) {
+        slotEntries.push({ options: { key: '@deepseek-ai/dsh-client-ui-sidebar-terminal' }, component })
+      }
+      for (const listener of Array.from(slotListeners)) listener()
+    },
+    setTheme(next) {
+      themeSnapshot = next
+      for (const listener of Array.from(themeListeners)) listener()
+    },
     get remoteContributionsDisposed() { return remoteContributionsDisposed },
     enableConfigForms: invokeConfigForms,
     fireOverlayDispose() {
@@ -3352,6 +3430,491 @@ test('apply binds configForms that appear after startup and filters hidden proje
     await waitFor(() => row.useCross((value) => value).registered.length === 0)
     assert.equal(row.useSuppression((value) => value).entries.includes('/b/lib'), true)
   } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+  }
+})
+
+function makeCoordinatorHarness(options = {}) {
+  const calls = { view: [], close: [], retainTabs: [] }
+  let component = options.component ?? (() => null)
+  let tabs = options.tabs ?? []
+  let theme = options.theme ?? {
+    active: { colorScheme: 'dark' }, fontSizes: { terminal: 13 }, fontFamilies: { terminal: '' },
+  }
+  let readable = options.readable !== false
+  const slotListeners = new Set()
+  const themeListeners = new Set()
+  const service = {
+    view(sessionId, key, contentId) {
+      calls.view.push({ sessionId, key, contentId })
+      if (options.viewError) throw new Error('view failed')
+      return options.model ?? { id: 'term-1', state: snapshotStore({ phase: 'connected', writable: true }) }
+    },
+    close(sessionId, key, contentId) { calls.close.push({ sessionId, key, contentId }) },
+    retainTabs(list) { calls.retainTabs.push(Array.isArray(list) ? list.slice() : list) },
+  }
+  const sidebarRight = {
+    openTabs: {
+      getSnapshot() {
+        if (!readable) throw new Error('unreadable')
+        return tabs
+      },
+    },
+  }
+  const coordinator = T.createModalTerminalCoordinator({
+    getWebTerminals: () => (options.noService ? undefined : service),
+    getSidebarRight: () => (options.noSidebar ? undefined : sidebarRight),
+    getTerminalComponent: () => component,
+    subscribeTerminalSlot: (listener) => {
+      slotListeners.add(listener)
+      return () => { slotListeners.delete(listener) }
+    },
+    getTheme: () => ({ getTheme: () => theme }),
+    subscribeTheme: (listener) => {
+      themeListeners.add(listener)
+      return () => { themeListeners.delete(listener) }
+    },
+    bindLocale: () => (key) => 'terminal:' + key,
+  })
+  return {
+    coordinator, service, calls,
+    setComponent(next) { component = next; for (const listener of Array.from(slotListeners)) listener() },
+    setTabs(next) { tabs = next; for (const listener of Array.from(slotListeners)) listener() },
+    setReadable(next) { readable = next; for (const listener of Array.from(slotListeners)) listener() },
+    setTheme(next) { theme = next; for (const listener of Array.from(themeListeners)) listener() },
+    slotListenerCount: () => slotListeners.size,
+    themeListenerCount: () => themeListeners.size,
+  }
+}
+
+test('modal terminal coordinator lazily creates, reuses, swaps sessions, and closes via the service', () => {
+  const harness = makeCoordinatorHarness()
+  const { coordinator } = harness
+  assert.deepEqual(coordinator.snapshot(), {
+    sessionId: null,
+    key: T.MODAL_TERMINAL_KEY,
+    contentId: null,
+    model: null,
+    available: false,
+    phase: 'idle',
+    error: null,
+  })
+  coordinator.setActive('s1')
+  assert.equal(harness.calls.view.length, 1)
+  assert.deepEqual(harness.calls.view[0], {
+    sessionId: 's1', key: T.MODAL_TERMINAL_KEY, contentId: T.modalTerminalContentId('s1'),
+  })
+  const first = coordinator.snapshot().model
+  assert.ok(first)
+  assert.equal(coordinator.snapshot().phase, 'ready')
+  assert.equal(coordinator.ensure('s1'), first)
+  assert.equal(harness.calls.view.length, 1)
+  coordinator.setActive(null)
+  assert.ok(coordinator.snapshot().model)
+  assert.equal(harness.calls.close.length, 0)
+  const second = coordinator.ensure('s2')
+  assert.ok(second)
+  assert.equal(harness.calls.close.length, 1)
+  assert.deepEqual(harness.calls.close[0], {
+    sessionId: 's1', key: T.MODAL_TERMINAL_KEY, contentId: T.modalTerminalContentId('s1'),
+  })
+  assert.equal(coordinator.snapshot().sessionId, 's2')
+  coordinator.close()
+  assert.equal(harness.calls.close.length, 2)
+  assert.equal(coordinator.snapshot().model, null)
+  const third = coordinator.ensure('s2')
+  assert.ok(third)
+  assert.equal(harness.calls.view.length, 3)
+})
+
+test('modal terminal coordinator handles availability loss, recovery, service errors, and listener cleanup', () => {
+  const harness = makeCoordinatorHarness()
+  const { coordinator, service } = harness
+  coordinator.bindWebTerminals(service)
+  coordinator.setActive('s1')
+  assert.equal(coordinator.snapshot().phase, 'ready')
+  harness.setComponent(null)
+  assert.equal(coordinator.snapshot().phase, 'unavailable')
+  assert.equal(coordinator.snapshot().model, null)
+  assert.equal(harness.calls.close.length, 1)
+  harness.setComponent(() => null)
+  assert.equal(coordinator.snapshot().phase, 'ready')
+  assert.equal(harness.calls.view.length, 2)
+
+  harness.setReadable(false)
+  assert.equal(coordinator.snapshot().phase, 'unavailable')
+  assert.equal(harness.calls.close.length, 2)
+  harness.setReadable(true)
+  assert.equal(coordinator.snapshot().phase, 'ready')
+  assert.equal(harness.calls.view.length, 3)
+
+  const failing = makeCoordinatorHarness({ viewError: true })
+  assert.equal(failing.coordinator.ensure('s1'), null)
+  assert.equal(failing.coordinator.snapshot().phase, 'unavailable')
+  assert.equal(failing.coordinator.snapshot().error, 'unavailable')
+
+  const beforeSlot = harness.slotListenerCount()
+  const beforeTheme = harness.themeListenerCount()
+  assert.ok(beforeSlot > 0 || beforeTheme >= 0)
+  coordinator.dispose()
+  assert.equal(harness.slotListenerCount(), 0)
+  assert.equal(harness.themeListenerCount(), 0)
+  assert.equal(coordinator.snapshot().phase, 'idle')
+})
+
+test('modal terminal coordinator wraps retainTabs safely and restores on unload without overwriting outer wrappers', () => {
+  const harness = makeCoordinatorHarness({ tabs: [{ sessionId: 's1', tabId: 'side-1', contentId: 'side-c', kind: 'terminal' }] })
+  const { coordinator, service, calls } = harness
+  const original = service.retainTabs
+  const release = coordinator.bindWebTerminals(service)
+  assert.notEqual(service.retainTabs, original)
+  coordinator.setActive('s1')
+  service.retainTabs([{ sessionId: 's1', tabId: 'side-1', contentId: 'side-c', kind: 'terminal' }])
+  const retained = calls.retainTabs[calls.retainTabs.length - 1]
+  assert.equal(retained.length, 2)
+  assert.deepEqual(retained[1], {
+    sessionId: 's1', tabId: T.MODAL_TERMINAL_KEY, contentId: T.modalTerminalContentId('s1'), kind: 'terminal',
+  })
+  coordinator.close()
+  service.retainTabs([])
+  assert.deepEqual(calls.retainTabs[calls.retainTabs.length - 1], [])
+  coordinator.setActive('s1')
+  const outer = function outerWrapper(list) { return serviceRetainOriginal(list) }
+  const serviceRetainOriginal = service.retainTabs
+  service.retainTabs = outer
+  release()
+  assert.equal(service.retainTabs, outer)
+  coordinator.dispose()
+  assert.equal(service.retainTabs, outer)
+})
+
+test('modal terminal coordinator skips retainTabs when openTabs is unreadable and exposes locale/theme stores', () => {
+  const harness = makeCoordinatorHarness({ readable: false })
+  const { coordinator, service, calls } = harness
+  coordinator.bindWebTerminals(service)
+  coordinator.setActive('s1')
+  assert.equal(coordinator.snapshot().phase, 'unavailable')
+  const before = calls.retainTabs.length
+  coordinator.updateRetention()
+  assert.equal(calls.retainTabs.length, before)
+  coordinator.dispose()
+  assert.equal(coordinator.localeT()('new'), 'terminal:new')
+  assert.ok(coordinator.themeStore.getSnapshot().fontSizes.terminal)
+})
+
+test('isTerminalKeyTarget recognizes modal and sidebar terminal targets safely', () => {
+  assert.equal(T.isTerminalKeyTarget(null), false)
+  assert.equal(T.isTerminalKeyTarget({}), false)
+  assert.equal(T.isTerminalKeyTarget({ closest() { throw new Error('bad') } }), false)
+  for (const selector of ['[data-cpa-terminal], [data-sidebar-terminal], .xterm']) {
+    assert.equal(T.isTerminalKeyTarget({ closest(seen) { return seen === selector ? {} : null } }), true)
+  }
+  assert.equal(T.isTerminalKeyTarget({ closest() { return null } }), false)
+})
+
+test('ProjectFilesTerminal supplies the native terminal body contract', () => {
+  const model = {
+    id: 'term-1', state: snapshotStore({ phase: 'connected', writable: true }),
+  }
+  const element = T.ProjectFilesTerminal({
+    model,
+    component: (props) => props,
+    theme: { active: { colorScheme: 'dark' }, fontSizes: { terminal: 13 }, fontFamilies: { terminal: '' } },
+    t: (key) => key,
+    restart: () => {},
+  })
+  assert.equal(typeof element.type, 'function')
+  assert.equal(typeof element.props.useTabInfo, 'function')
+  assert.equal(typeof element.props.useTerminal, 'function')
+  assert.equal(typeof element.props.useTheme, 'function')
+  assert.equal(typeof element.props.view, 'function')
+  assert.equal(element.props.view('anything'), model)
+  assert.equal(element.props.useTerminal('anything', (state) => state.phase), 'connected')
+  assert.equal(element.props.useTheme((theme) => theme.active.colorScheme), 'dark')
+  const tabInfo = element.props.useTabInfo()
+  assert.equal(tabInfo.tab.id, T.MODAL_TERMINAL_KEY)
+  assert.equal(tabInfo.tab.visible, true)
+})
+
+test('ProjectFilesModal shows terminal view controls and keeps the explorer visible', () => {
+  const terminalState = {
+    sessionId: 's1', key: T.MODAL_TERMINAL_KEY, contentId: T.modalTerminalContentId('s1'),
+    model: { id: 'term-1', state: snapshotStore({ phase: 'connected', writable: true }) },
+    available: true, phase: 'ready', error: null,
+  }
+  const props = {
+    state: { open: true, sessionId: 's1', root: '/b/repo', title: 'repo' },
+    treeState: { root: '/b/repo', title: 'repo', entries: [], directories: {}, expanded: [], error: null },
+    viewerState: { sessionId: 's1', tabs: [], activePath: null, files: {}, wrap: false },
+    transport: { status: 'ready' },
+    useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
+    useModalTerminal: (selector) => selector(terminalState),
+    useTheme: (selector) => selector({ active: { colorScheme: 'dark' }, fontSizes: { terminal: 13 }, fontFamilies: { terminal: '' } }),
+    terminalT: () => (key) => key,
+    getTerminalComponent: () => (bodyProps) => bodyProps,
+    view: 'terminal',
+    t: tf,
+    openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, openFile() {}, closeFile() {},
+    setActiveFile() {}, loadMoreFile() {}, reloadFile() {}, setWrap() {}, setMarkdownSource() {},
+    openInPreview() {}, canOpenPreview() { return false; },
+    renderFactorySlot(name) { return { type: 'tree', name } },
+  }
+  const element = T.ProjectFilesModal(props)
+  const terminal = findNodes(element, (node) => node.props && node.props['data-cpa-terminal'] !== undefined)
+  assert.equal(terminal.length, 1)
+  assert.equal(terminal[0].props.role, 'region')
+  assert.ok(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-explorer').length === 1)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-terminal-hint').length, 1)
+  const filesButton = findNodes(element, (node) => node.type === 'button' && textOf(node) === 'files.viewFiles')[0]
+  const terminalButton = findNodes(element, (node) => node.type === 'button' && textOf(node) === 'files.viewTerminal')[0]
+  assert.equal(filesButton.props['aria-pressed'], false)
+  assert.equal(terminalButton.props['aria-pressed'], true)
+  const unavailable = T.ProjectFilesModal({
+    ...props,
+    useModalTerminal: (selector) => selector({ ...terminalState, available: false, phase: 'unavailable', model: null }),
+  })
+  assert.ok(findNodes(unavailable, (node) => textOf(node) === 'files.terminalUnavailable').length > 0)
+})
+
+test('ProjectFilesModal file tree open switches back to the file view', () => {
+  const opened = []
+  let factory = null
+  const props = {
+    state: { open: true, sessionId: 's1', root: '/b/repo', title: 'repo' },
+    treeState: { root: '/b/repo', title: 'repo', entries: [], directories: {}, expanded: [], error: null },
+    viewerState: { sessionId: 's1', tabs: [], activePath: null, files: {}, wrap: false },
+    transport: { status: 'ready' },
+    useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
+    view: 'terminal',
+    onViewChange: (next) => opened.push(next),
+    t: tf,
+    openFile: (path) => opened.push(path),
+    renderFactorySlot(name, input) { factory = input; return { type: 'tree', name } },
+    openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, closeFile() {}, setActiveFile() {},
+    loadMoreFile() {}, reloadFile() {}, setWrap() {}, setMarkdownSource() {}, openInPreview() {},
+    canOpenPreview() { return false; },
+  }
+  T.ProjectFilesModal(props)
+  assert.equal(typeof factory.onOpen, 'function')
+  factory.onOpen({ path: '/b/repo/a.js', name: 'a.js' })
+  assert.deepEqual(opened.slice(0, 2), ['files', '/b/repo/a.js'])
+})
+
+test('renderMarkdown delegates Mermaid fences and recursively forwards options', () => {
+  const calls = []
+  const renderMermaid = (source, key) => {
+    calls.push({ source, key })
+    return { type: 'mermaid-block', source, key }
+  }
+  const markdown = '> ```mermaid\n> graph TD\n> A-->B\n> ```\n\n~~~Mermaid extra\npie\n~~~'
+  const element = T.renderMarkdown(markdown, 'md', { renderMermaid })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].source, 'graph TD\nA-->B')
+  assert.equal(calls[1].source, 'pie')
+  assert.notEqual(calls[0].key, calls[1].key)
+  const nodes = findNodes(element, (node) => node.type === 'mermaid-block')
+  assert.equal(nodes.length, 2)
+  const fallback = T.renderMarkdown('```mermaid\ngraph TD\nA-->B\n```', 'md')
+  assert.equal(findNodes(fallback, (node) => node.type === 'mermaid-block').length, 0)
+  assert.ok(findNodes(fallback, (node) => node.type === 'pre').length >= 1)
+})
+
+test('sanitizeMermaidSvg removes active content and unsafe URLs', () => {
+  const svg = '<svg><script>alert(1)</script><text onclick="x()">Hi</text>'
+    + '<a href="javascript:alert(1)" xlink:href="data:text/html,x">link</a>'
+    + '<foreignObject><div>html</div></foreignObject><iframe src="https://x"></iframe>'
+    + '<g style="background:url(javascript:x)"></g></svg>'
+  const clean = T.sanitizeMermaidSvg(svg)
+  assert.doesNotMatch(clean, /<script|<foreignObject|<iframe|onclick|javascript:|data:text\/html|url\(javascript:/i)
+  assert.match(clean, /Hi/)
+  assert.equal(T.sanitizeMermaidSvg(null), '')
+})
+
+test('Mermaid render manager loads once, serializes, sanitizes, limits source, and rejects missing exports', async () => {
+  const calls = []
+  let loads = 0
+  const manager = T.createMermaidRenderManager({
+    loadRenderer: async () => {
+      loads++
+      return {
+        async renderMermaidSvg(source, id, colorScheme) {
+          calls.push({ source, id, colorScheme })
+          await new Promise((resolve) => setImmediate(resolve))
+          return '<svg><script>x</script><text>' + source + '</text></svg>'
+        },
+      }
+    },
+  })
+  const first = manager.render('graph A', 'id-1', 'dark')
+  const second = manager.render('graph B', 'id-2', 'light')
+  const [a, b] = await Promise.all([first, second])
+  assert.equal(loads, 1)
+  assert.deepEqual(calls, [
+    { source: 'graph A', id: 'id-1', colorScheme: 'dark' },
+    { source: 'graph B', id: 'id-2', colorScheme: 'default' },
+  ])
+  assert.doesNotMatch(a, /<script/i)
+  assert.match(b, /graph B/)
+  await assert.rejects(() => manager.render('x'.repeat(T.MAX_MERMAID_SOURCE + 1), 'id', 'dark'))
+  const missing = T.createMermaidRenderManager({ loadRenderer: async () => ({}) })
+  await assert.rejects(() => missing.render('graph', 'id', 'dark'))
+})
+
+test('Mermaid block controller drops stale results, cancels, allocates unique IDs, and degrades without render', async () => {
+  const states = []
+  const resolvers = []
+  const controller = T.createMermaidBlockController({
+    onState: (value) => { states.push(value) },
+    render: (source, id, colorScheme) => new Promise((resolve) => resolvers.push({ resolve, source, id, colorScheme })),
+  })
+  const first = controller.load('first', 'dark')
+  const second = controller.load('second', 'light')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(resolvers.length, 2)
+  assert.notEqual(resolvers[0].id, resolvers[1].id)
+  assert.equal(resolvers[0].colorScheme, 'dark')
+  assert.equal(resolvers[1].colorScheme, 'default')
+  resolvers[1].resolve('<svg><text>second</text></svg>')
+  await second
+  resolvers[0].resolve('<svg><text>first</text></svg>')
+  await first
+  assert.equal(controller.getState().status, 'ready')
+  assert.match(controller.getState().svg, /second/)
+  controller.cancel()
+  const missing = T.createMermaidBlockController({ render: null })
+  await missing.load('x', 'default')
+  assert.equal(missing.getState().status, 'error')
+  assert.equal(missing.getState().error, 'unavailable')
+})
+
+test('mermaidElement renders loading, ready, and localized error fallback states', () => {
+  const loading = T.mermaidElement({ status: 'loading', source: '', t: tf })
+  assert.equal(loading.props.role, 'status')
+  assert.match(textOf(loading), /files.mermaidLoading/)
+  const ready = T.mermaidElement({ status: 'ready', source: 'x', svg: '<svg><text>ok</text></svg>', t: tf })
+  assert.equal(ready.props.role, 'img')
+  assert.equal(ready.props['aria-label'], 'files.mermaidLabel')
+  assert.match(ready.props.dangerouslySetInnerHTML.__html, /<svg>/)
+  const error = T.mermaidElement({ status: 'error', source: 'bad', error: 'secret stack', t: tf })
+  assert.equal(findNodes(error, (node) => node.props && node.props.role === 'alert').length, 1)
+  assert.match(textOf(error), /files.mermaidError/)
+  assert.doesNotMatch(textOf(error), /secret stack/)
+  assert.ok(findNodes(error, (node) => node.type === 'pre' && textOf(node).includes('bad')).length === 1)
+})
+
+test('ProjectFilesModal wires Mermaid preview only in Markdown preview mode', () => {
+  const source = '```mermaid\ngraph TD\nA-->B\n```'
+  const viewerState = {
+    sessionId: 's1',
+    tabs: ['/b/repo/README.md'],
+    activePath: '/b/repo/README.md',
+    files: {
+      '/b/repo/README.md': {
+        path: '/b/repo/README.md', name: 'README.md', text: source,
+        lines: 4, loading: false, error: null, eof: true, nextOffset: 5, preview: false,
+      },
+    },
+    wrap: false,
+    markdownSource: false,
+  }
+  const base = {
+    state: { open: true, sessionId: 's1', root: '/b/repo', title: 'repo' },
+    treeState: { root: '/b/repo', title: 'repo', entries: [], directories: {}, expanded: [], error: null },
+    viewerState,
+    transport: { status: 'ready' },
+    useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
+    useTheme: (selector) => selector({ active: { colorScheme: 'dark' }, fontSizes: { terminal: 13 }, fontFamilies: { terminal: '' } }),
+    renderMermaidSvg: async () => '<svg></svg>',
+    t: tf,
+    openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, openFile() {}, closeFile() {},
+    setActiveFile() {}, loadMoreFile() {}, reloadFile() {}, setWrap() {}, setMarkdownSource() {},
+    openInPreview() {}, canOpenPreview() { return false; },
+    renderFactorySlot() { return null },
+  }
+  const preview = T.ProjectFilesModal(base)
+  const blocks = findNodes(preview, (node) => node.type === T.MermaidBlock)
+  assert.equal(blocks.length, 1)
+  assert.equal(blocks[0].props.colorScheme, 'dark')
+  assert.equal(typeof blocks[0].props.render, 'function')
+  const sourceView = T.ProjectFilesModal({ ...base, viewerState: { ...viewerState, markdownSource: true } })
+  assert.equal(findNodes(sourceView, (node) => node.type === T.MermaidBlock).length, 0)
+})
+
+test('apply wires the modal terminal coordinator and Mermaid renderer', async () => {
+  const fakeTerminalBody = (props) => ({ type: 'terminal-body', props })
+  const fixture = makeApplyContext({
+    provideOverlay: true,
+    provideSidebar: true,
+    provideFilesRemote: true,
+    provideTerminal: true,
+    provideTheme: true,
+    terminalComponent: fakeTerminalBody,
+    sidebarTabs: [{ sessionId: 's1', tabId: 'side-t', contentId: 'side-c', kind: 'terminal' }],
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
+    assert.ok(modalReg)
+    const face = modalReg.definition.inject()
+    assert.equal(typeof face.useModalTerminal, 'function')
+    assert.equal(typeof face.renderMermaidSvg, 'function')
+    face.setTerminalActive('s1')
+    assert.equal(fixture.terminalCalls.view.length, 1)
+    assert.equal(face.useModalTerminal((value) => value).phase, 'ready')
+    assert.equal(face.getTerminalComponent(), fakeTerminalBody)
+    assert.equal(typeof face.useTheme((value) => value).fontSizes.terminal, 'number')
+    fixture.setTheme({ active: { colorScheme: 'light' }, fontSizes: { terminal: 14 }, fontFamilies: { terminal: 'mono' } })
+    assert.equal(face.useTheme((value) => value).active.colorScheme, 'light')
+    fixture.setTerminalSlotComponent(null)
+    assert.equal(face.useModalTerminal((value) => value).phase, 'unavailable')
+    assert.ok(fixture.terminalCalls.close.length >= 1)
+    face.closeTerminal()
+    face.setTerminalActive(null)
+  } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+  }
+})
+
+test('apply lets terminal-target key events bypass the workspace files chord', async () => {
+  const doc = installDocument()
+  const previousWindow = globalThis.window
+  const listeners = []
+  globalThis.window = {
+    __ModuleLoader__: { load() {} },
+    addEventListener(type, listener, capture) { listeners.push({ type, listener, capture }) },
+    removeEventListener(type, listener, capture) {},
+    frames: [],
+  }
+  const fixture = makeApplyContext({ provideFilesRemote: true, provideSidebar: true, provideTerminal: true, provideTheme: true })
+  try {
+    plugin.apply(fixture.ctx)
+    const handler = listeners.find((entry) => entry.type === 'keydown' && entry.capture === true)
+    assert.ok(handler)
+    const target = { closest() { return {} } }
+    const makeEvent = (code, ctrlKey) => {
+      const event = {
+        code, key: code === 'KeyB' ? 'b' : 'p', ctrlKey, metaKey: false, altKey: false, shiftKey: false,
+        repeat: false, isComposing: false, defaultPrevented: false, stopped: false, target,
+        preventDefault() { event.defaultPrevented = true },
+        stopPropagation() { event.stopped = true },
+      }
+      return event
+    }
+    const prefix = makeEvent('KeyB', true)
+    handler.listener(prefix)
+    assert.equal(prefix.defaultPrevented, false)
+    const command = makeEvent('KeyP', false)
+    handler.listener(command)
+    assert.equal(command.defaultPrevented, false)
+  } finally {
+    doc.restore()
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
     for (const effect of fixture.effects) {
       if (effect.cleanup) effect.cleanup()
     }

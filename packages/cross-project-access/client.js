@@ -9,6 +9,13 @@ window.__ModuleLoader__.load({
     const MAX_PROMPTS = 200
     const MAX_SUPPRESSED = 200
     const MAX_DEPTH = 64
+    const MODAL_TERMINAL_KEY = 'cross-project-access.files-modal.terminal'
+    const MAX_MERMAID_SOURCE = 100000
+    const FALLBACK_THEME = {
+      active: { colorScheme: 'dark' },
+      fontSizes: { terminal: 13 },
+      fontFamilies: { terminal: '' },
+    }
 
     const zh = {
       'access.read': '只读',
@@ -69,6 +76,14 @@ window.__ModuleLoader__.load({
       'files.errorFileNotFound': '文件不存在或已被移动。',
       'files.errorFileTooLarge': '文件过大，无法在代码视图中显示。',
       'files.errorFileUnavailable': '无法读取该文件。',
+      'files.viewFiles': '文件',
+      'files.viewTerminal': '终端',
+      'files.terminalHint': '终端运行在当前会话工作区，切换项目只影响文件浏览。',
+      'files.terminalLoading': '正在启动终端…',
+      'files.terminalUnavailable': '终端当前不可用。',
+      'files.mermaidLoading': '正在渲染图表…',
+      'files.mermaidError': 'Mermaid 图表渲染失败。',
+      'files.mermaidLabel': 'Mermaid 图表',
     }
 
     const en = {
@@ -130,6 +145,14 @@ window.__ModuleLoader__.load({
       'files.errorFileNotFound': 'The file is missing or has moved.',
       'files.errorFileTooLarge': 'The file is too large to show in the code view.',
       'files.errorFileUnavailable': 'This file could not be read.',
+      'files.viewFiles': 'Files',
+      'files.viewTerminal': 'Terminal',
+      'files.terminalHint': 'The terminal runs in the current session workspace; switching projects only affects file browsing.',
+      'files.terminalLoading': 'Starting terminal…',
+      'files.terminalUnavailable': 'The terminal is currently unavailable.',
+      'files.mermaidLoading': 'Rendering diagram…',
+      'files.mermaidError': 'Mermaid diagram rendering failed.',
+      'files.mermaidLabel': 'Mermaid diagram',
     }
 
     const CSS = `
@@ -652,6 +675,88 @@ window.__ModuleLoader__.load({
 }
 .dsh-cpa-ide-code-status { color: var(--dsw-alias-label-tertiary); }
 .dsh-cpa-ide-code-error { color: var(--dsw-alias-state-error-primary); }
+.dsh-cpa-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dsh-cpa-view-button {
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  padding: 4px 10px;
+}
+.dsh-cpa-view-button:hover:not([aria-pressed="true"]) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-cpa-view-button[aria-pressed="true"] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-cpa-view-button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+.dsh-cpa-ide-terminal {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.dsh-cpa-terminal-hint {
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-cpa-terminal-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.dsh-cpa-terminal-body > * {
+  flex: 1;
+  min-height: 0;
+}
+.dsh-cpa-terminal-status {
+  padding: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 13px;
+}
+.dsh-cpa-md-mermaid-block { margin: 0 0 12px; }
+.dsh-cpa-mermaid {
+  margin: 0 0 12px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-cpa-mermaid svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.dsh-cpa-mermaid-loading { color: var(--dsw-alias-label-tertiary); font-size: 13px; }
+.dsh-cpa-mermaid-error { color: var(--dsw-alias-state-error-primary); font-size: 13px; }
 .dsh-cpa-sr-only {
   position: absolute;
   width: 1px;
@@ -1342,6 +1447,391 @@ window.__ModuleLoader__.load({
       if (!event || event.defaultPrevented === true || event.isComposing === true) return false
       if (event.code !== 'KeyP') return false
       return event.altKey !== true
+    }
+
+    function modalTerminalContentId(sessionId) {
+      return MODAL_TERMINAL_KEY + ':' + String(sessionId)
+    }
+
+    function isTerminalKeyTarget(target) {
+      if (!target || typeof target !== 'object' || typeof target.closest !== 'function') return false
+      try {
+        return target.closest('[data-cpa-terminal], [data-sidebar-terminal], .xterm') !== null
+      } catch {
+        return false
+      }
+    }
+
+    function createModalTerminalCoordinator(deps = {}) {
+      const key = MODAL_TERMINAL_KEY
+      const subscribers = new Set()
+      const themeSubscribers = new Set()
+      let snapshot = {
+        sessionId: null, key, contentId: null, model: null, available: false, phase: 'idle', error: null,
+      }
+      let themeSnapshot = FALLBACK_THEME
+      let service = null
+      let wrapperEntry = null
+      let listenerStops = []
+      let listenersAttached = false
+      let sidebarTabsCache = []
+      let activeSessionId = null
+      let disposed = false
+
+      const safe = (fn) => {
+        try { return typeof fn === 'function' ? fn() : undefined } catch { return undefined }
+      }
+      const readTheme = () => {
+        const theme = safe(deps.getTheme)
+        try {
+          const value = theme && typeof theme.getTheme === 'function' ? theme.getTheme() : null
+          return value && typeof value === 'object' ? value : FALLBACK_THEME
+        } catch {
+          return FALLBACK_THEME
+        }
+      }
+      const setTheme = (next) => {
+        themeSnapshot = next || FALLBACK_THEME
+        for (const listener of Array.from(themeSubscribers)) {
+          try { listener() } catch {}
+        }
+      }
+      const themeStore = {
+        get() { return themeSnapshot },
+        getSnapshot() { return themeSnapshot },
+        subscribe(listener) {
+          themeSubscribers.add(listener)
+          return () => { themeSubscribers.delete(listener) }
+        },
+      }
+      const readComponent = () => {
+        const value = safe(deps.getTerminalComponent)
+        return value || null
+      }
+      const readSidebarTabs = () => {
+        const right = safe(deps.getSidebarRight)
+        if (!right || !right.openTabs || typeof right.openTabs.getSnapshot !== 'function') return null
+        try {
+          const tabs = right.openTabs.getSnapshot()
+          if (!Array.isArray(tabs)) return null
+          const result = []
+          for (const tab of tabs) {
+            if (!tab || typeof tab !== 'object' || tab.kind !== 'terminal') continue
+            if (typeof tab.sessionId !== 'string' || typeof tab.contentId !== 'string') continue
+            const tabId = typeof tab.tabId === 'string' ? tab.tabId : (typeof tab.id === 'string' ? tab.id : null)
+            if (tabId === null) continue
+            result.push({ sessionId: tab.sessionId, tabId, contentId: tab.contentId, kind: 'terminal' })
+          }
+          return result
+        } catch {
+          return null
+        }
+      }
+      const currentService = () => service || safe(deps.getWebTerminals) || null
+      const availability = () => {
+        const svc = currentService()
+        const component = readComponent()
+        const readable = readSidebarTabs() !== null
+        return { svc, component, readable, available: Boolean(svc && readable && component) }
+      }
+      const emit = (patch) => {
+        snapshot = { ...snapshot, ...patch, key }
+        for (const listener of Array.from(subscribers)) {
+          try { listener() } catch {}
+        }
+      }
+      const store = {
+        get() { return snapshot },
+        getSnapshot() { return snapshot },
+        subscribe(listener) {
+          subscribers.add(listener)
+          return () => { subscribers.delete(listener) }
+        },
+      }
+      const closeModelWith = (svc) => {
+        const model = snapshot.model
+        const sessionId = snapshot.sessionId
+        const contentId = snapshot.contentId
+        if (model === null || svc === null || typeof svc.close !== 'function'
+          || sessionId === null || contentId === null) return
+        try { svc.close(sessionId, key, contentId) } catch {}
+      }
+      const updateRetention = () => {
+        const svc = currentService()
+        if (!svc || typeof svc.retainTabs !== 'function') return
+        const tabs = readSidebarTabs()
+        if (tabs === null) return
+        sidebarTabsCache = tabs
+        try { svc.retainTabs(tabs) } catch {}
+      }
+      const installWrapper = (svc) => {
+        if (!svc || typeof svc.retainTabs !== 'function' || wrapperEntry !== null) return
+        const original = svc.retainTabs
+        const wrapper = function retainTabsWrapper(tabs) {
+          const list = Array.isArray(tabs) ? tabs : []
+          const snap = snapshot
+          if (snap.model !== null && snap.sessionId !== null && snap.contentId !== null) {
+            const exists = list.some((item) => item && item.sessionId === snap.sessionId
+              && item.tabId === key && item.contentId === snap.contentId)
+            const next = exists ? list : [...list, {
+              sessionId: snap.sessionId, tabId: key, contentId: snap.contentId, kind: 'terminal',
+            }]
+            return original.call(svc, next)
+          }
+          return original.call(svc, list)
+        }
+        try {
+          svc.retainTabs = wrapper
+          wrapperEntry = { service: svc, original, wrapper }
+        } catch {}
+      }
+      const restoreWrapper = () => {
+        if (wrapperEntry === null) return
+        const entry = wrapperEntry
+        wrapperEntry = null
+        if (entry.service && entry.service.retainTabs === entry.wrapper) {
+          try { entry.service.retainTabs = entry.original } catch {}
+        }
+      }
+      const detachListeners = () => {
+        if (!listenersAttached) return
+        listenersAttached = false
+        const stops = listenerStops
+        listenerStops = []
+        for (const stop of stops) {
+          try { stop() } catch {}
+        }
+      }
+      const refreshAvailability = () => {
+        if (disposed) return
+        const check = availability()
+        if (!check.available) {
+          const hadModel = snapshot.model !== null
+          const oldService = check.svc
+          const oldSession = snapshot.sessionId
+          const oldContent = snapshot.contentId
+          if (hadModel && oldService && typeof oldService.close === 'function'
+            && oldSession !== null && oldContent !== null) {
+            try { oldService.close(oldSession, key, oldContent) } catch {}
+          }
+          emit({
+            available: false,
+            model: null,
+            sessionId: activeSessionId,
+            contentId: activeSessionId !== null ? modalTerminalContentId(activeSessionId) : null,
+            phase: activeSessionId !== null ? 'unavailable' : 'idle',
+            error: null,
+          })
+          if (hadModel) updateRetention()
+          return
+        }
+        if (activeSessionId !== null && (snapshot.model === null || snapshot.sessionId !== activeSessionId)) {
+          ensure(activeSessionId)
+          return
+        }
+        emit({
+          available: true,
+          phase: snapshot.model !== null ? 'ready' : 'idle',
+          sessionId: snapshot.model !== null ? snapshot.sessionId : activeSessionId,
+          contentId: snapshot.model !== null ? snapshot.contentId
+            : (activeSessionId !== null ? modalTerminalContentId(activeSessionId) : null),
+        })
+      }
+      const attachListeners = () => {
+        if (listenersAttached || disposed) return
+        listenersAttached = true
+        const stops = []
+        setTheme(readTheme())
+        if (typeof deps.subscribeTerminalSlot === 'function') {
+          try {
+            const stop = deps.subscribeTerminalSlot(() => { if (!disposed) refreshAvailability() })
+            if (typeof stop === 'function') stops.push(stop)
+          } catch {}
+        }
+        if (typeof deps.subscribeTheme === 'function') {
+          try {
+            const stop = deps.subscribeTheme(() => { if (!disposed) setTheme(readTheme()) })
+            if (typeof stop === 'function') stops.push(stop)
+          } catch {}
+        }
+        listenerStops = stops
+      }
+      const ensure = (sessionId) => {
+        if (disposed) return null
+        if (typeof sessionId !== 'string' || sessionId === '') return null
+        const check = availability()
+        if (!check.available) {
+          emit({
+            available: false,
+            sessionId,
+            contentId: modalTerminalContentId(sessionId),
+            model: null,
+            phase: 'unavailable',
+            error: 'unavailable',
+          })
+          return null
+        }
+        if (snapshot.model !== null && snapshot.sessionId === sessionId) {
+          emit({ available: true, phase: 'ready', error: null })
+          return snapshot.model
+        }
+        if (snapshot.model !== null) {
+          const oldService = currentService()
+          closeModelWith(oldService)
+          emit({ model: null, phase: 'creating', available: true, error: null })
+          updateRetention()
+        }
+        const contentId = modalTerminalContentId(sessionId)
+        emit({ available: true, sessionId, contentId, model: null, phase: 'creating', error: null })
+        try {
+          const model = check.svc.view(sessionId, key, contentId)
+          if (!model) throw new Error('terminal view unavailable')
+          if (disposed) {
+            if (typeof check.svc.close === 'function') {
+              try { check.svc.close(sessionId, key, contentId) } catch {}
+            }
+            return null
+          }
+          emit({ model, phase: 'ready', available: true, error: null })
+          updateRetention()
+          return model
+        } catch {
+          emit({ model: null, phase: 'unavailable', available: false, error: 'unavailable' })
+          return null
+        }
+      }
+      const close = () => {
+        const svc = currentService()
+        const hadModel = snapshot.model !== null
+        closeModelWith(svc)
+        const available = availability().available
+        emit({
+          model: null,
+          available,
+          sessionId: activeSessionId,
+          contentId: activeSessionId !== null ? modalTerminalContentId(activeSessionId) : null,
+          phase: activeSessionId !== null ? (available ? 'idle' : 'unavailable') : 'idle',
+          error: null,
+        })
+        if (hadModel) updateRetention()
+      }
+      const restart = () => {
+        const sessionId = snapshot.sessionId !== null ? snapshot.sessionId : activeSessionId
+        if (sessionId === null) return null
+        close()
+        return ensure(sessionId)
+      }
+      const setActive = (sessionId) => {
+        if (disposed) return
+        activeSessionId = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null
+        const check = availability()
+        if (activeSessionId !== null) {
+          if (check.available) {
+            ensure(activeSessionId)
+            return
+          }
+          if (snapshot.model !== null) close()
+          emit({
+            available: false,
+            sessionId: activeSessionId,
+            contentId: modalTerminalContentId(activeSessionId),
+            model: null,
+            phase: 'unavailable',
+            error: null,
+          })
+          return
+        }
+        emit({
+          available: check.available,
+          phase: snapshot.model !== null ? 'ready' : 'idle',
+          ...(snapshot.model === null ? { sessionId: null, contentId: null } : {}),
+        })
+      }
+      const cleanupService = () => {
+        const oldService = service
+        const model = snapshot.model
+        const oldSession = snapshot.sessionId
+        const oldContent = snapshot.contentId
+        emit({
+          available: false,
+          model: null,
+          sessionId: activeSessionId,
+          contentId: activeSessionId !== null ? modalTerminalContentId(activeSessionId) : null,
+          phase: activeSessionId !== null ? 'unavailable' : 'idle',
+          error: null,
+        })
+        if (oldService && model !== null && oldSession !== null && oldContent !== null
+          && typeof oldService.close === 'function') {
+          try { oldService.close(oldSession, key, oldContent) } catch {}
+        }
+        restoreWrapper()
+        detachListeners()
+        if (oldService && typeof oldService.retainTabs === 'function') {
+          const tabs = readSidebarTabs()
+          if (tabs !== null) sidebarTabsCache = tabs
+          try { oldService.retainTabs(sidebarTabsCache) } catch {}
+        }
+        service = null
+      }
+      const bindWebTerminals = (next) => {
+        if (disposed) return () => {}
+        const target = next || null
+        if (service !== null && service !== target) cleanupService()
+        if (target === null) {
+          if (service === null) refreshAvailability()
+          return () => {}
+        }
+        if (service === target) {
+          attachListeners()
+          refreshAvailability()
+          return () => {
+            if (service === target) cleanupService()
+          }
+        }
+        service = target
+        installWrapper(target)
+        attachListeners()
+        refreshAvailability()
+        let released = false
+        return () => {
+          if (released) return
+          released = true
+          if (service === target) cleanupService()
+        }
+      }
+      const dispose = () => {
+        if (disposed) return
+        activeSessionId = null
+        cleanupService()
+        disposed = true
+        snapshot = {
+          sessionId: null, key, contentId: null, model: null, available: false, phase: 'idle', error: null,
+        }
+        for (const listener of Array.from(subscribers)) {
+          try { listener() } catch {}
+        }
+        subscribers.clear()
+        themeSubscribers.clear()
+      }
+      const localeT = () => {
+        const bound = safe(deps.bindLocale)
+        return typeof bound === 'function' ? bound : (value) => value
+      }
+
+      return {
+        store,
+        themeStore,
+        ensure,
+        restart,
+        close,
+        snapshot: () => snapshot,
+        updateRetention,
+        setActive,
+        bindWebTerminals,
+        getTerminalComponent: readComponent,
+        localeT,
+        dispose,
+      }
     }
 
     function collectShortcutTargets(root) {
@@ -2907,6 +3397,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (current === null || typeof document === 'undefined') return
         const onKeyDown = (event) => {
+          if (isTerminalKeyTarget(event && event.target)) return
           if (event.key === 'Escape') {
             event.preventDefault()
             event.stopPropagation()
@@ -3376,7 +3867,145 @@ window.__ModuleLoader__.load({
       return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line)
     }
 
-    function renderMarkdown(text, keyPrefix = 'md') {
+    let mermaidBlockSeq = 0
+
+    function sanitizeMermaidSvg(svg) {
+      if (typeof svg !== 'string' || svg === '') return ''
+      let out = svg
+      out = out.replace(/<\s*(script|iframe|object|embed|foreignObject)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+      out = out.replace(/<\s*(script|iframe|object|embed|foreignObject)\b[^>]*\/?\s*>/gi, '')
+      out = out.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      out = out.replace(/\s(?:href|xlink:href|src)\s*=\s*(?:"\s*(?:javascript|data):[^"]*"|'\s*(?:javascript|data):[^']*'|(?:javascript|data):[^\s>]+)/gi, '')
+      out = out.replace(/\sstyle\s*=\s*(?:"[^"]*"|'[^']*')/gi, (match) => match
+        .replace(/url\s*\(\s*(['"]?)\s*(?:javascript|data):[^)]*\)/gi, '')
+        .replace(/expression\s*\([^)]*\)/gi, ''))
+      return out
+    }
+
+    function createMermaidRenderManager(deps = {}) {
+      const loadRenderer = deps.loadRenderer
+      let loaderPromise = null
+      let queue = Promise.resolve()
+      const getRenderer = () => {
+        if (loaderPromise === null) {
+          loaderPromise = Promise.resolve().then(() => {
+            if (typeof loadRenderer !== 'function') throw new Error('mermaid-renderer-unavailable')
+            return loadRenderer()
+          }).then((module) => {
+            if (module && typeof module.renderMermaidSvg === 'function') return module.renderMermaidSvg
+            if (typeof module === 'function') return module
+            if (module && module.default && typeof module.default.renderMermaidSvg === 'function') {
+              return module.default.renderMermaidSvg.bind(module.default)
+            }
+            throw new Error('mermaid-renderer-unavailable')
+          })
+        }
+        return loaderPromise
+      }
+      const render = (source, id, colorScheme) => {
+        if (typeof source !== 'string' || source.length > MAX_MERMAID_SOURCE) {
+          return Promise.reject(new Error('mermaid-source-too-large'))
+        }
+        const task = async () => {
+          const renderer = await getRenderer()
+          const result = await renderer(source, String(id), colorScheme === 'dark' ? 'dark' : 'default')
+          return sanitizeMermaidSvg(result)
+        }
+        const run = queue.then(task, task)
+        queue = run.then(() => undefined, () => undefined)
+        return run
+      }
+      return { render }
+    }
+
+    function createMermaidBlockController(deps = {}) {
+      let generation = 0
+      let current = { status: 'loading', source: '', svg: null, error: null, id: null }
+      const nextId = typeof deps.nextId === 'function'
+        ? deps.nextId
+        : () => 'dsh-cpa-mermaid-' + (++mermaidBlockSeq)
+      const set = (patch) => {
+        current = { ...current, ...patch }
+        if (typeof deps.onState === 'function') deps.onState(current)
+      }
+      const load = (source, colorScheme) => {
+        const gen = ++generation
+        const id = nextId()
+        set({ status: 'loading', source, svg: null, error: null, id })
+        const renderFn = deps.render
+        if (typeof renderFn !== 'function') {
+          set({ status: 'error', error: 'unavailable', svg: null })
+          return Promise.resolve(current)
+        }
+        return Promise.resolve()
+          .then(() => renderFn(source, id, colorScheme === 'dark' ? 'dark' : 'default'))
+          .then((svg) => {
+            if (gen !== generation) return current
+            if (typeof svg !== 'string' || svg === '') throw new Error('mermaid-invalid-output')
+            set({ status: 'ready', svg: sanitizeMermaidSvg(svg), error: null })
+            return current
+          })
+          .catch(() => {
+            if (gen !== generation) return current
+            set({ status: 'error', svg: null, error: 'unavailable' })
+            return current
+          })
+      }
+      const cancel = () => { generation += 1 }
+      return { load, cancel, getState: () => current }
+    }
+
+    function mermaidElement(props) {
+      const state = props && typeof props === 'object' ? props : {}
+      const t = typeof state.t === 'function' ? state.t : (key) => key
+      const source = typeof state.source === 'string' ? state.source : ''
+      if (state.status === 'error') {
+        return h('div', { className: 'dsh-cpa-mermaid dsh-cpa-mermaid-error' },
+          h('div', { role: 'alert' }, t('files.mermaidError')),
+          h('pre', { className: 'dsh-cpa-md-pre' },
+            h('code', { className: 'dsh-cpa-md-code' },
+              ...renderCodeTokens(tokenizeCode(source, 'plain')))))
+      }
+      if (state.status === 'ready') {
+        return h('div', {
+          className: 'dsh-cpa-mermaid',
+          role: 'img',
+          'aria-label': t('files.mermaidLabel'),
+          dangerouslySetInnerHTML: { __html: sanitizeMermaidSvg(state.svg || '') },
+        })
+      }
+      return h('div', { className: 'dsh-cpa-mermaid dsh-cpa-mermaid-loading', role: 'status' },
+        t('files.mermaidLoading'))
+    }
+
+    function MermaidBlock(props) {
+      const { source, render, colorScheme, t } = props
+      const [state, setState] = React.useState({
+        status: 'loading', source: '', svg: null, error: null, id: null,
+      })
+      const renderRef = React.useRef(render)
+      renderRef.current = render
+      const controllerRef = React.useRef(null)
+      if (controllerRef.current === null) {
+        controllerRef.current = createMermaidBlockController({
+          render: (text, id, scheme) => {
+            const current = renderRef.current
+            if (typeof current !== 'function') return Promise.reject(new Error('mermaid-renderer-unavailable'))
+            return current(text, id, scheme)
+          },
+          onState: setState,
+        })
+      }
+      React.useEffect(() => {
+        const controller = controllerRef.current
+        if (!controller) return undefined
+        controller.load(source, colorScheme)
+        return () => { controller.cancel() }
+      }, [source, colorScheme])
+      return mermaidElement({ status: state.status, source, svg: state.svg, error: state.error, t })
+    }
+
+    function renderMarkdown(text, keyPrefix = 'md', options) {
       const lines = String(text).replace(/\r\n?/g, '\n').split('\n')
       const blocks = []
       let i = 0
@@ -3396,6 +4025,12 @@ window.__ModuleLoader__.load({
           const close = fence === '`' ? /^\s*```+\s*$/ : /^\s*~~~+\s*$/
           while (i < lines.length && !close.test(lines[i])) { code.push(lines[i]); i++ }
           if (i < lines.length) i++
+          if (info.toLowerCase() === 'mermaid' && options && typeof options.renderMermaid === 'function') {
+            const blockId = keyPrefix + '-mermaid-' + blockKey
+            addBlock('div', { className: 'dsh-cpa-md-mermaid-block' },
+              options.renderMermaid(code.join('\n'), blockId))
+            continue
+          }
           const lang = languageOfFence(info)
           addBlock('pre', { className: 'dsh-cpa-md-pre' },
             h('code', { className: 'dsh-cpa-md-code' }, ...renderCodeTokens(tokenizeCode(code.join('\n'), lang))))
@@ -3421,7 +4056,7 @@ window.__ModuleLoader__.load({
             i++
           }
           addBlock('blockquote', { className: 'dsh-cpa-md-quote' },
-            ...renderMarkdown(quote.join('\n'), keyPrefix + '-q' + blockKey))
+            ...renderMarkdown(quote.join('\n'), keyPrefix + '-q' + blockKey, options))
           continue
         }
         if (line.includes('|') && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1])) {
@@ -3486,6 +4121,36 @@ window.__ModuleLoader__.load({
       return blocks
     }
 
+    function ProjectFilesTerminal(props) {
+      const { model, component, theme, t, restart } = props
+      const [, forceRender] = React.useState(0)
+      React.useEffect(() => {
+        if (!model || !model.state || typeof model.state.subscribe !== 'function') return undefined
+        return model.state.subscribe(() => forceRender((count) => count + 1))
+      }, [model])
+      const tabInfoRef = React.useRef(null)
+      if (tabInfoRef.current === null) {
+        tabInfoRef.current = {
+          tab: {
+            id: MODAL_TERMINAL_KEY,
+            visible: true,
+            actions: { openTab: () => { if (typeof restart === 'function') restart() } },
+          },
+        }
+      }
+      const tabInfo = tabInfoRef.current
+      const useTabInfo = () => tabInfo
+      const useTerminal = (key, selector) => {
+        const value = model && model.state && typeof model.state.getSnapshot === 'function'
+          ? model.state.getSnapshot()
+          : undefined
+        return typeof selector === 'function' ? selector(value) : value
+      }
+      const view = () => model
+      const useTheme = (selector) => typeof selector === 'function' ? selector(theme) : theme
+      return h(component, { useTabInfo, useTerminal, useTheme, view, t })
+    }
+
     function ProjectFilesModalHost(props) {
       const state = props.useModal((value) => value)
       const treeState = props.useTree(state && state.sessionId !== null ? state.sessionId : null, (value) => value)
@@ -3534,10 +4199,46 @@ window.__ModuleLoader__.load({
         canOpenPreview,
         t,
         renderFactorySlot,
+        useModalTerminal,
+        setTerminalActive,
+        closeTerminal,
+        restartTerminal,
+        useTheme,
+        terminalT,
+        getTerminalComponent,
+        renderMermaidSvg,
       } = props
       const sessionId = state.sessionId
       const snapshot = typeof useProjects === 'function' ? useProjects(sessionId, (value) => value) : {}
       const transportStatus = transport && typeof transport.status === 'string' ? transport.status : 'ready'
+      const [internalView, setInternalView] = React.useState('files')
+      const view = props.view === 'files' || props.view === 'terminal' ? props.view : internalView
+      const setView = (next) => {
+        if (typeof props.onViewChange === 'function') props.onViewChange(next)
+        setInternalView(next)
+      }
+      const terminalState = typeof useModalTerminal === 'function'
+        ? useModalTerminal((value) => value)
+        : { sessionId: null, key: MODAL_TERMINAL_KEY, contentId: null, model: null, available: false, phase: 'idle', error: null }
+      const themeSnapshot = typeof useTheme === 'function' ? useTheme((value) => value) : FALLBACK_THEME
+      const mermaidColorScheme = themeSnapshot && themeSnapshot.active
+        && themeSnapshot.active.colorScheme === 'dark' ? 'dark' : 'default'
+      const terminalText = typeof terminalT === 'function' ? terminalT() : null
+      const terminalComponent = typeof getTerminalComponent === 'function' ? getTerminalComponent() : null
+      const setTerminalActiveRef = React.useRef(setTerminalActive)
+      const closeTerminalRef = React.useRef(closeTerminal)
+      setTerminalActiveRef.current = setTerminalActive
+      closeTerminalRef.current = closeTerminal
+      React.useEffect(() => {
+        const activate = setTerminalActiveRef.current
+        if (typeof activate === 'function') activate(view === 'terminal' ? sessionId : null)
+      }, [sessionId, view])
+      React.useEffect(() => () => {
+        const activate = setTerminalActiveRef.current
+        if (typeof activate === 'function') activate(null)
+        const closeTerminalNow = closeTerminalRef.current
+        if (typeof closeTerminalNow === 'function') closeTerminalNow()
+      }, [sessionId])
       React.useEffect(() => {
         if (transportStatus === 'ready' && state.open === true && treeState && treeState.error) {
           if (typeof refresh === 'function') refresh()
@@ -3639,6 +4340,7 @@ window.__ModuleLoader__.load({
               if (typeof toggleDirectory === 'function') toggleDirectory(entry.path, expanded)
             },
             onOpen: (entry) => {
+              if (typeof setView === 'function') setView('files')
               const now = Date.now()
               const last = lastTreeOpenRef.current
               if (last.path === entry.path && now - last.time < 500) {
@@ -3695,8 +4397,18 @@ window.__ModuleLoader__.load({
           }, t('files.loadMore')))
         }
         if (markdownPreview) {
+          const renderMermaid = typeof renderMermaidSvg === 'function'
+            ? (source, key) => h(MermaidBlock, {
+              key,
+              source,
+              render: renderMermaidSvg,
+              colorScheme: mermaidColorScheme,
+              t,
+            })
+            : null
           editor = h('div', { className: 'dsh-cpa-ide-markdown' },
-            h('div', { key: 'content', className: 'dsh-cpa-md' }, ...renderMarkdown(activeFile.text, 'md')),
+            h('div', { key: 'content', className: 'dsh-cpa-md' },
+              ...renderMarkdown(activeFile.text, 'md', renderMermaid === null ? undefined : { renderMermaid })),
             ...statusNodes)
         } else {
           const tokenLines = activeFile.text === '' ? [] : codeTokenLines(activeFile.text, activeLanguage)
@@ -3710,6 +4422,26 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsh-cpa-ide-text' },
                 ...(tokens.length === 0 ? [' '] : renderCodeTokens(tokens))))),
             ...statusNodes)
+        }
+      }
+      let terminalContent = null
+      if (view === 'terminal') {
+        if (!terminalState || terminalState.available !== true || terminalState.phase === 'unavailable'
+          || terminalComponent === null || terminalComponent === undefined) {
+          terminalContent = h('div', { key: 'unavailable', className: 'dsh-cpa-terminal-status', role: 'status' },
+            t('files.terminalUnavailable'))
+        } else if (terminalState.model === null || terminalState.model === undefined) {
+          terminalContent = h('div', { key: 'loading', className: 'dsh-cpa-terminal-status', role: 'status' },
+            t('files.terminalLoading'))
+        } else {
+          terminalContent = h('div', { key: 'terminal-body', className: 'dsh-cpa-terminal-body' },
+            h(ProjectFilesTerminal, {
+              model: terminalState.model,
+              component: terminalComponent,
+              theme: themeSnapshot || FALLBACK_THEME,
+              t: typeof terminalText === 'function' ? terminalText : ((key) => key),
+              restart: restartTerminal,
+            }))
         }
       }
       return h(React.Fragment, null,
@@ -3750,6 +4482,21 @@ window.__ModuleLoader__.load({
                   },
                 }, ...options)),
               h('span', { className: 'dsh-cpa-ide-rootpath', title: root }, root),
+              h('div', { key: 'view-switch', className: 'dsh-cpa-view-switch', role: 'group', 'aria-label': t('files.title') },
+                h('button', {
+                  key: 'files',
+                  type: 'button',
+                  className: 'dsh-cpa-view-button',
+                  'aria-pressed': view === 'files',
+                  onClick: () => setView('files'),
+                }, t('files.viewFiles')),
+                h('button', {
+                  key: 'terminal',
+                  type: 'button',
+                  className: 'dsh-cpa-view-button',
+                  'aria-pressed': view === 'terminal',
+                  onClick: () => setView('terminal'),
+                }, t('files.viewTerminal'))),
               h('button', {
                 key: 'refresh',
                 type: 'button',
@@ -3768,7 +4515,18 @@ window.__ModuleLoader__.load({
               }, cpaCloseIcon())),
             h('div', { key: 'body', className: 'dsh-cpa-ide-body' },
               h('section', { key: 'main', className: 'dsh-cpa-ide-main' },
-                tabs.length > 0
+                view === 'terminal'
+                  ? h('div', {
+                    key: 'terminal',
+                    className: 'dsh-cpa-ide-terminal',
+                    'data-cpa-terminal': '',
+                    role: 'region',
+                    'aria-label': t('files.viewTerminal'),
+                  },
+                    h('div', { key: 'hint', className: 'dsh-cpa-terminal-hint' }, t('files.terminalHint')),
+                    terminalContent)
+                  : null,
+                view === 'files' && tabs.length > 0
                   ? h('div', { key: 'tabs', className: 'dsh-cpa-ide-tabs' },
                   h('div', { key: 'tablist', className: 'dsh-cpa-ide-tablist' },
                     ...tabs.map((path) => {
@@ -3812,7 +4570,7 @@ window.__ModuleLoader__.load({
                       }, t('files.wrap'))
                       : null))
                   : null,
-                activeFile !== null && activeFile !== undefined
+                view === 'files' && activeFile !== null && activeFile !== undefined
                   ? h('div', { key: 'filebar', className: 'dsh-cpa-ide-filebar' },
                     h('span', { className: 'dsh-cpa-ide-filepath', title: activeFile.path }, activeFile.path),
                     activeIsMarkdown
@@ -3836,7 +4594,9 @@ window.__ModuleLoader__.load({
                       }, t('files.openPreview'))
                       : null)
                   : null,
-                h('div', { key: 'editor', className: 'dsh-cpa-ide-editor' }, editor)),
+                view === 'files'
+                  ? h('div', { key: 'editor', className: 'dsh-cpa-ide-editor' }, editor)
+                  : null),
               h('aside', { key: 'explorer', className: 'dsh-cpa-ide-explorer' },
                 h('div', { key: 'tree', className: 'dsh-cpa-ide-explorer-body' }, treeContent))))))
     }
@@ -3926,7 +4686,11 @@ window.__ModuleLoader__.load({
       sessionFileAddress,
       isWorkspaceFilesPrefix,
       isWorkspaceFilesCommand,
+      isTerminalKeyTarget,
       collectShortcutTargets,
+      MODAL_TERMINAL_KEY,
+      modalTerminalContentId,
+      createModalTerminalCoordinator,
       projectFilesFromSnapshot,
       projectFilesTabKey,
       createProjectFilesManager,
@@ -3937,6 +4701,12 @@ window.__ModuleLoader__.load({
       tokenizeCode,
       codeTokenLines,
       renderMarkdown,
+      sanitizeMermaidSvg,
+      createMermaidRenderManager,
+      createMermaidBlockController,
+      mermaidElement,
+      MermaidBlock,
+      MAX_MERMAID_SOURCE,
       createPromptManager,
       createSessionController,
       buildRows,
@@ -3945,6 +4715,7 @@ window.__ModuleLoader__.load({
       SuppressionOverlay,
       ProjectFilesModalHost,
       ProjectFilesModal,
+      ProjectFilesTerminal,
       ProjectFilesGuideCard,
       FilesProjectSwitcher,
     }
@@ -4197,6 +4968,52 @@ window.__ModuleLoader__.load({
           if (typeof sessionId !== 'string' || sessionId === '') return false
           return openSessionWorkspace(sessionId)
         }
+        const mermaidRenderManager = createMermaidRenderManager({
+          loadRenderer: () => {
+            if (typeof require !== 'function' || typeof require.async !== 'function') {
+              return Promise.reject(new Error('mermaid-renderer-unavailable'))
+            }
+            return require.async('./client.mermaid.js')
+          },
+        })
+        const terminalCoordinator = createModalTerminalCoordinator({
+          getWebTerminals: () => (typeof ctx.get === 'function' ? ctx.get('webTerminals') : undefined),
+          getSidebarRight: () => sidebarRightOf(),
+          getTerminalComponent: () => {
+            const slots = ctx.slots
+            if (!slots || typeof slots.entriesOfSlot !== 'function') return null
+            try {
+              const entries = slots.entriesOfSlot('sidebar.right.pane.tab')
+              if (!Array.isArray(entries)) return null
+              const winner = entries.find((entry) => entry && entry.options
+                && entry.options.key === '@deepseek-ai/dsh-client-ui-sidebar-terminal')
+              return winner && winner.component ? winner.component : null
+            } catch {
+              return null
+            }
+          },
+          subscribeTerminalSlot: (listener) => {
+            const slots = ctx.slots
+            if (!slots || typeof slots.subscribe !== 'function') return () => {}
+            try { return slots.subscribe('sidebar.right.pane.tab', listener) } catch { return () => {} }
+          },
+          getTheme: () => (typeof ctx.get === 'function' ? ctx.get('theme') : undefined),
+          subscribeTheme: (listener) => (typeof ctx.on === 'function' ? ctx.on('theme/change', listener) : () => {}),
+          bindLocale: () => (ctx.locale && typeof ctx.locale.bind === 'function'
+            ? ctx.locale.bind('sidebarTerminal')
+            : (key) => key),
+        })
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['webTerminals'], (scope) => {
+            const bind = () => terminalCoordinator.bindWebTerminals(scope && scope.webTerminals)
+            if (scope && typeof scope.effect === 'function') {
+              scope.effect(bind, 'cross-project-access.terminal-web-terminals')
+            } else {
+              bind()
+            }
+          })
+        }
+        ctx.effect(() => () => { terminalCoordinator.dispose() }, 'cross-project-access.modal-terminal')
         ctx.effect(() => {
           const targets = collectShortcutTargets()
           if (targets.length === 0) {
@@ -4212,6 +5029,10 @@ window.__ModuleLoader__.load({
             }
           }
           const onKeyDown = (event) => {
+            if (isTerminalKeyTarget(event && event.target)) {
+              clearPending()
+              return
+            }
             if (pending) {
               if (isWorkspaceFilesCommand(event)) {
                 clearPending()
@@ -4359,6 +5180,14 @@ window.__ModuleLoader__.load({
                 selector(sessionId === null || state.sessionId !== sessionId ? EMPTY_VIEWER_STATE : state)),
               useProjects: (sessionId, selector) => useSessionProjects(sessionId, selector),
               useFilesTransport: (selector) => useStore(filesTransport, selector),
+              useModalTerminal: (selector) => useStore(terminalCoordinator.store, selector),
+              setTerminalActive: (sessionId) => terminalCoordinator.setActive(sessionId),
+              closeTerminal: () => terminalCoordinator.close(),
+              restartTerminal: () => terminalCoordinator.restart(),
+              useTheme: (selector) => useStore(terminalCoordinator.themeStore, selector),
+              terminalT: () => terminalCoordinator.localeT(),
+              getTerminalComponent: () => terminalCoordinator.getTerminalComponent(),
+              renderMermaidSvg: (source, id, colorScheme) => mermaidRenderManager.render(source, id, colorScheme),
               openProject: (sessionId, root, name) => openProjectFiles(sessionId, root, name),
               close: closeProjectFiles,
               refresh: refreshProjectFiles,

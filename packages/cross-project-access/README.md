@@ -93,20 +93,39 @@ registered workspaces and unregistered Git roots; hidden projects are omitted.
 Clicking a file opens or activates its tab and reads paged UTF-8 text with line
 numbers, syntax highlighting for common languages, a wrap toggle, and a
 **Load more** control for long files. Markdown files render headings, lists,
-inline styles, code blocks, links, and tables; a toolbar control switches
-between rendered Markdown and source. Binary or non-text files show a localized
+inline styles, code blocks, links, and tables, and render `mermaid` code fences as
+Mermaid diagrams; a toolbar control switches between rendered Markdown and
+source. Mermaid is loaded lazily from the plugin's bundled `client.mermaid.js`
+chunk only when a preview contains a Mermaid fence; it uses Mermaid strict
+security mode, follows the current light/dark theme, sanitizes active content
+before insertion, and falls back to the highlighted source with a localized
+error if loading or rendering fails. No network request is made. Binary or
+non-text files show a localized
 error with **Retry** and, when the right Sidebar is available, **Open in
 preview**. New files reuse one italic preview tab; double-click a file in the
 tree or double-click the preview tab to pin it as a dedicated tab. Switching
 projects clears the open file tabs and loads the new tree.
+
+The header also has a **Files / Terminal** view switch. The terminal view runs
+one terminal in the current Session workspace (the project selector only
+affects file browsing), reuses the built-in DSH terminal renderer, and keeps
+its process running while you switch back and forth between files and the
+terminal. The file tree remains visible beside the terminal; clicking a file
+returns to the Files view and opens it. Closing the dialog closes its terminal.
+The right Sidebar terminal feature, its shortcut, and existing terminal tabs
+are unchanged. Tab, Escape, and the plugin's tmux-style prefix chord are passed
+through when focus is inside a terminal. If the built-in terminal plugin or
+its terminal body is unavailable, the Terminal view shows a localized
+unavailable message.
 
 The Host only lists the current workspace root, registered workspace roots, or
 Git roots that contain a path accessed by the Session, and rejects symlinked
 directories that resolve outside the root. Listing is read-only and bounded to
 1,000 entries per directory. The dialog requires the shell overlay for its
 window and the files plugin for the file tree Factory; the right Sidebar is
-needed only for **Open in preview**. If the listing service or file tree is
-unavailable it shows a localized error instead of files.
+needed for **Open in preview** and to retain the dialog terminal's window hold.
+If the listing service or file tree is unavailable it shows a localized error
+instead of files.
 
 ## Limitations
 
@@ -131,6 +150,16 @@ unavailable it shows a localized error instead of files.
   lightweight syntax highlighter rather than a full language server; it
   has no editing or search, and file tabs are kept only in memory while the
   dialog is open. Markdown rendering covers common syntax; raw HTML and
-  relative image paths are not rendered as HTML/images.
+  relative image paths are not rendered as HTML/images. Mermaid diagrams are
+  rendered only in this dialog's Markdown preview, use a bundled lazy chunk,
+  and rely on Mermaid's strict mode (some diagram features that require unsafe
+  HTML may not render); chat messages and other Markdown surfaces are
+  unchanged.
+- The dialog terminal is a single terminal in the current Session workspace;
+  it cannot follow the dialog's file project selector, has no multiple tabs or
+  per-project cwd, and closes when the dialog closes. A browser refresh keeps
+  the native DSH terminal content binding, so reopening the dialog may recover
+  the previous Host terminal rather than create a fresh one. The right Sidebar
+  terminal remains a separate feature.
 - Hidden dotfiles are always shown dimmed; there is no show-hidden toggle, and
   the explorer width is fixed.
