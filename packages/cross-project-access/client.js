@@ -57,6 +57,8 @@ window.__ModuleLoader__.load({
       'files.close': '关闭',
       'files.closeTab': '关闭文件',
       'files.pinTabHint': '双击固定标签',
+      'files.markdownSource': '查看源码',
+      'files.markdownPreview': '预览 Markdown',
       'files.wrap': '自动换行',
       'files.loadMore': '加载更多',
       'files.retry': '重试',
@@ -115,6 +117,8 @@ window.__ModuleLoader__.load({
       'files.close': 'Close',
       'files.closeTab': 'Close file',
       'files.pinTabHint': 'Double-click to keep this tab',
+      'files.markdownSource': 'View source',
+      'files.markdownPreview': 'Preview Markdown',
       'files.wrap': 'Wrap',
       'files.loadMore': 'Load more',
       'files.retry': 'Retry',
@@ -531,6 +535,81 @@ window.__ModuleLoader__.load({
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.dsh-cpa-tok-comment { color: var(--dsw-alias-label-tertiary); font-style: italic; }
+.dsh-cpa-tok-string { color: var(--dsw-alias-state-success-primary); }
+.dsh-cpa-tok-number,
+.dsh-cpa-tok-literal { color: var(--dsw-alias-state-warn-primary); }
+.dsh-cpa-tok-keyword { color: var(--dsw-alias-state-business-primary); }
+.dsh-cpa-tok-function { color: var(--dsw-alias-state-done-primary, var(--dsw-alias-state-business-primary)); }
+.dsh-cpa-tok-tag { color: var(--dsw-alias-state-business-primary); }
+.dsh-cpa-tok-attribute { color: var(--dsw-alias-state-warn-primary); }
+.dsh-cpa-tok-property { color: var(--dsw-alias-label-primary); }
+.dsh-cpa-tok-operator,
+.dsh-cpa-tok-punctuation { color: var(--dsw-alias-label-secondary); }
+.dsh-cpa-ide-markdown { padding: 0; }
+.dsh-cpa-md {
+  box-sizing: border-box;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 18px 24px 28px;
+  color: var(--dsw-alias-label-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.dsh-cpa-md h1,
+.dsh-cpa-md h2 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+}
+.dsh-cpa-md h1 { margin: 0 0 16px; font-size: 26px; line-height: 1.25; font-weight: 600; }
+.dsh-cpa-md h2 { margin: 24px 0 12px; font-size: 20px; line-height: 1.3; font-weight: 600; }
+.dsh-cpa-md h3 { margin: 20px 0 10px; font-size: 17px; font-weight: 600; }
+.dsh-cpa-md h4,
+.dsh-cpa-md h5,
+.dsh-cpa-md h6 { margin: 16px 0 8px; font-size: 14px; font-weight: 600; }
+.dsh-cpa-md p { margin: 0 0 12px; white-space: pre-wrap; }
+.dsh-cpa-md a { color: var(--dsw-alias-state-business-primary); text-decoration: none; }
+.dsh-cpa-md a:hover { text-decoration: underline; }
+.dsh-cpa-md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--dsw-alias-markdown-inline-code, var(--dsw-alias-bg-layer-2));
+  font-family: var(--ds-font-family-code);
+  font-size: 0.9em;
+}
+.dsh-cpa-md-pre {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--dsw-alias-markdown-code-block, var(--dsw-alias-bg-layer-2));
+  font-size: 12.5px;
+  line-height: 20px;
+}
+.dsh-cpa-md-pre code { padding: 0; background: transparent; white-space: pre; }
+.dsh-cpa-md blockquote {
+  margin: 0 0 12px;
+  padding: 0 12px;
+  color: var(--dsw-alias-label-secondary);
+  border-left: 3px solid var(--dsw-alias-border-l3);
+}
+.dsh-cpa-md ul,
+.dsh-cpa-md ol { margin: 0 0 12px; padding-left: 24px; }
+.dsh-cpa-md li { margin: 2px 0; }
+.dsh-cpa-md hr { margin: 20px 0; border: 0; border-top: 1px solid var(--dsw-alias-border-l3); }
+.dsh-cpa-md table {
+  margin: 0 0 14px;
+  border-collapse: collapse;
+  font-family: var(--ds-font-family-code);
+  font-size: 12.5px;
+}
+.dsh-cpa-md th,
+.dsh-cpa-md td { padding: 6px 12px; border: 1px solid var(--dsw-alias-border-l3); text-align: left; }
+.dsh-cpa-md th { background: var(--dsw-alias-bg-layer-2); font-weight: 600; }
+.dsh-cpa-md img { max-width: 100%; height: auto; border-radius: 4px; }
+.dsh-cpa-md del { color: var(--dsw-alias-label-tertiary); }
 .dsh-cpa-ide-empty {
   display: flex;
   flex-direction: column;
@@ -1548,12 +1627,21 @@ window.__ModuleLoader__.load({
 
     function createProjectFileViewerManager(options = {}) {
       const { read, t } = options
-      const store = createStore({ sessionId: null, tabs: [], activePath: null, files: {}, wrap: false })
+      const store = createStore({
+        sessionId: null, tabs: [], activePath: null, files: {}, wrap: false, markdownSource: false,
+      })
       const controllers = new Map()
       let disposed = false
 
-      function emptyState(sessionId, wrap) {
-        return { sessionId, tabs: [], activePath: null, files: {}, wrap: wrap === true }
+      function emptyState(sessionId, wrap, markdownSource) {
+        return {
+          sessionId,
+          tabs: [],
+          activePath: null,
+          files: {},
+          wrap: wrap === true,
+          markdownSource: markdownSource === true,
+        }
       }
 
       function update(updater) {
@@ -1661,14 +1749,18 @@ window.__ModuleLoader__.load({
         if (disposed) return
         abortAll()
         const current = store.get()
-        store.set(emptyState(typeof sessionId === 'string' ? sessionId : null, current.wrap))
+        store.set(emptyState(
+          typeof sessionId === 'string' ? sessionId : null,
+          current.wrap,
+          current.markdownSource,
+        ))
       }
 
       function clear() {
         if (disposed) return
         abortAll()
         const current = store.get()
-        store.set(emptyState(null, current.wrap))
+        store.set(emptyState(null, current.wrap, current.markdownSource))
       }
 
       function openFile(sessionId, pathValue, nameValue) {
@@ -1771,11 +1863,17 @@ window.__ModuleLoader__.load({
         update((current) => ({ ...current, wrap: value === true }))
       }
 
+      function setMarkdownSource(value) {
+        update((current) => ({ ...current, markdownSource: value === true }))
+      }
+
       function dispose() {
         if (disposed) return
         disposed = true
         abortAll()
-        store.set({ sessionId: null, tabs: [], activePath: null, files: {}, wrap: false })
+        store.set({
+          sessionId: null, tabs: [], activePath: null, files: {}, wrap: false, markdownSource: false,
+        })
       }
 
       return {
@@ -1790,6 +1888,7 @@ window.__ModuleLoader__.load({
         reloadFile,
         reloadActive,
         setWrap,
+        setMarkdownSource,
         dispose,
       }
     }
@@ -2924,6 +3023,412 @@ window.__ModuleLoader__.load({
               }, t('dialog.close'))))))
     }
 
+    const CODE_KEYWORDS = {
+      js: new Set(('const let var function return if else for while do switch case default break continue new class extends import export from as async await try catch finally throw typeof instanceof in of this super null undefined true false void delete yield static get set interface type enum implements public private protected readonly declare namespace abstract constructor').split(/\s+/)),
+      python: new Set(('def class return if elif else for while in not and or import from as pass break continue try except finally raise with lambda yield async await None True False self is global nonlocal assert del match case').split(/\s+/)),
+      go: new Set(('package import func return if else for range switch case default break continue defer go struct interface map chan var const type nil true false fallthrough select').split(/\s+/)),
+      rust: new Set(('fn let mut if else match for while loop return struct enum impl trait pub use mod crate self super async await move where const static ref type dyn true false unsafe extern as in').split(/\s+/)),
+      java: new Set(('public private protected static final class interface void int long double float boolean char byte short if else for while do switch case default break continue return new throw throws try catch finally package import extends implements null true false const struct typedef unsigned signed sizeof enum union volatile extern inline template namespace using auto this super string var val fun when object override open data sealed').split(/\s+/)),
+      shell: new Set(('if then else elif fi for in do done case esac function return exit export local readonly while until select time coproc').split(/\s+/)),
+      sql: new Set(('select from where insert into values update set delete create table alter drop join left right inner outer on as and or not null is like in order by group having limit offset distinct union all primary key foreign references default index view begin commit rollback').split(/\s+/)),
+      ruby: new Set(('def class module end if elsif else unless while until for in do return yield begin rescue ensure raise require require_relative attr_accessor attr_reader attr_writer self nil true false and or not').split(/\s+/)),
+      php: new Set(('function class if else elseif foreach for while do switch case break continue return echo print new try catch finally throw public private protected static const use namespace extends implements interface array null true false').split(/\s+/)),
+      css: new Set(),
+      html: new Set(),
+      json: new Set(),
+      yaml: new Set(),
+      toml: new Set(),
+      markdown: new Set(),
+      plain: new Set(),
+    }
+    const CODE_LITERALS = new Set(['true', 'false', 'null', 'undefined', 'None', 'True', 'False', 'nil', 'NULL'])
+    const LANGUAGE_BY_EXTENSION = {
+      js: 'js', mjs: 'js', cjs: 'js', jsx: 'js', ts: 'js', tsx: 'js', mts: 'js', cts: 'js',
+      json: 'json', jsonc: 'json',
+      css: 'css', scss: 'css', less: 'css',
+      html: 'html', htm: 'html', xml: 'html', svg: 'html', vue: 'html',
+      sh: 'shell', bash: 'shell', zsh: 'shell',
+      py: 'python', pyw: 'python',
+      go: 'go', rs: 'rust', java: 'java', kt: 'java', kts: 'java', scala: 'java', cs: 'java',
+      c: 'c', h: 'c', cc: 'c', cpp: 'c', cxx: 'c', hpp: 'c', hh: 'c', m: 'c', mm: 'c',
+      yaml: 'yaml', yml: 'yaml', toml: 'toml', ini: 'toml',
+      sql: 'sql', rb: 'ruby', php: 'php',
+      md: 'markdown', markdown: 'markdown', mdx: 'markdown',
+    }
+    const LANGUAGE_BY_NAME = {
+      js: 'js', javascript: 'js', jsx: 'js', ts: 'js', typescript: 'js', tsx: 'js',
+      json: 'json', css: 'css', scss: 'css', less: 'css',
+      html: 'html', xml: 'html', svg: 'html', vue: 'html',
+      sh: 'shell', bash: 'shell', zsh: 'shell', shell: 'shell',
+      py: 'python', python: 'python', go: 'go', golang: 'go', rs: 'rust', rust: 'rust',
+      java: 'java', kt: 'java', kotlin: 'java', cs: 'java',
+      c: 'c', h: 'c', cpp: 'c', cxx: 'c', cc: 'c',
+      yml: 'yaml', yaml: 'yaml', toml: 'toml', ini: 'toml', sql: 'sql',
+      rb: 'ruby', ruby: 'ruby', php: 'php', md: 'markdown', markdown: 'markdown', mdx: 'markdown',
+      text: 'plain', plaintext: 'plain', plain: 'plain',
+    }
+
+    function languageOfFile(path) {
+      const name = String(path).split('/').pop().toLowerCase()
+      if (name === 'makefile' || name === 'dockerfile') return 'shell'
+      const dot = name.lastIndexOf('.')
+      if (dot < 0) return 'plain'
+      return LANGUAGE_BY_EXTENSION[name.slice(dot + 1)] || 'plain'
+    }
+
+    function languageOfFence(info) {
+      const first = String(info).trim().split(/\s+/)[0].toLowerCase()
+      return LANGUAGE_BY_NAME[first] || 'plain'
+    }
+
+    function tokenizeCode(source, language = 'plain') {
+      const lang = language || 'plain'
+      const keywords = CODE_KEYWORDS[lang] || CODE_KEYWORDS.plain
+      const tokens = []
+      const push = (type, value) => { if (value !== '') tokens.push({ type, text: value }) }
+      const s = String(source)
+      let i = 0
+      while (i < s.length) {
+        const ch = s[i]
+        if (/\s/.test(ch)) {
+          let j = i + 1
+          while (j < s.length && /\s/.test(s[j])) j++
+          push('plain', s.slice(i, j))
+          i = j
+          continue
+        }
+        if ((lang === 'html' || lang === 'markdown') && s.startsWith('<!--', i)) {
+          const end = s.indexOf('-->', i + 4)
+          const j = end < 0 ? s.length : end + 3
+          push('comment', s.slice(i, j))
+          i = j
+          continue
+        }
+        if (s.startsWith('/*', i) && (lang === 'js' || lang === 'json' || lang === 'css' || lang === 'go' || lang === 'rust' || lang === 'java' || lang === 'c' || lang === 'sql' || lang === 'php')) {
+          const end = s.indexOf('*/', i + 2)
+          const j = end < 0 ? s.length : end + 2
+          push('comment', s.slice(i, j))
+          i = j
+          continue
+        }
+        if (s.startsWith('//', i) && (lang === 'js' || lang === 'json' || lang === 'css' || lang === 'go' || lang === 'rust' || lang === 'java' || lang === 'c' || lang === 'php')) {
+          let j = i + 2
+          while (j < s.length && s[j] !== '\n') j++
+          push('comment', s.slice(i, j))
+          i = j
+          continue
+        }
+        if (s.startsWith('--', i) && lang === 'sql') {
+          let j = i + 2
+          while (j < s.length && s[j] !== '\n') j++
+          push('comment', s.slice(i, j))
+          i = j
+          continue
+        }
+        if (ch === '#' && (lang === 'python' || lang === 'shell' || lang === 'yaml' || lang === 'toml' || lang === 'ruby')) {
+          let j = i + 1
+          while (j < s.length && s[j] !== '\n') j++
+          push('comment', s.slice(i, j))
+          i = j
+          continue
+        }
+        if (ch === '"' || ch === "'" || (ch === '`' && (lang === 'js' || lang === 'markdown'))) {
+          let delim = ch
+          if ((ch === '"' || ch === "'") && (lang === 'python' || lang === 'ruby') && s.startsWith(ch + ch + ch, i)) {
+            delim = ch + ch + ch
+          }
+          let j = i + delim.length
+          const multiline = delim.length > 1 || ch === '`'
+          while (j < s.length) {
+            if (s[j] === '\\') { j += 2; continue }
+            if (s.startsWith(delim, j)) { j += delim.length; break }
+            if (!multiline && s[j] === '\n') break
+            j++
+          }
+          push('string', s.slice(i, j))
+          i = j
+          continue
+        }
+        if (lang === 'html' && ch === '<') {
+          const match = /^<\/?[A-Za-z][\w:-]*/.exec(s.slice(i))
+          if (match) { push('tag', match[0]); i += match[0].length; continue }
+        }
+        if (lang === 'css' && ch === '#') {
+          const match = /^#[0-9a-fA-F]{3,8}\b/.exec(s.slice(i))
+          if (match) { push('number', match[0]); i += match[0].length; continue }
+        }
+        if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(s[i + 1] || ''))) {
+          const match = /^(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?|\.\d[\d_]*(?:[eE][+-]?\d+)?)n?/.exec(s.slice(i))
+          if (match) { push('number', match[0]); i += match[0].length; continue }
+        }
+        if (/[A-Za-z_$]/.test(ch)) {
+          const match = /^[A-Za-z_$][\w$]*/.exec(s.slice(i))
+          const word = match[0]
+          let type = 'plain'
+          if (CODE_LITERALS.has(word)) type = 'literal'
+          else if (keywords.has(lang === 'sql' ? word.toLowerCase() : word)) type = 'keyword'
+          else {
+            let j = i + word.length
+            while (j < s.length && (s[j] === ' ' || s[j] === '\t')) j++
+            if (s[j] === '(') type = 'function'
+            else if (lang === 'html' && s[j] === '=') type = 'attribute'
+            else if ((lang === 'css' || lang === 'yaml' || lang === 'toml' || lang === 'json') && s[j] === ':') type = 'property'
+          }
+          push(type, word)
+          i += word.length
+          continue
+        }
+        if ('{}[]();,.:'.includes(ch)) { push('punctuation', ch); i++; continue }
+        if ('+-*/%=<>!&|^~?'.includes(ch)) {
+          let j = i + 1
+          while (j < s.length && '+-*/%=<>!&|^~?'.includes(s[j])) j++
+          push('operator', s.slice(i, j))
+          i = j
+          continue
+        }
+        push('plain', ch)
+        i++
+      }
+      return tokens
+    }
+
+    function codeTokenLines(source, language) {
+      const lines = [[]]
+      for (const token of tokenizeCode(source, language)) {
+        const parts = token.text.split('\n')
+        for (let p = 0; p < parts.length; p++) {
+          if (p > 0) lines.push([])
+          if (parts[p] !== '') lines[lines.length - 1].push({ type: token.type, text: parts[p] })
+        }
+      }
+      return lines
+    }
+
+    function renderCodeTokens(tokens) {
+      return tokens.map((token, index) => token.type === 'plain'
+        ? token.text
+        : h('span', { key: index, className: 'dsh-cpa-tok-' + token.type }, token.text))
+    }
+
+    function safeMarkdownUrl(value, image) {
+      const url = String(value).trim()
+      if (url.startsWith('#')) return url
+      if (/^https?:\/\//i.test(url)) return url
+      if (!image && /^mailto:/i.test(url)) return url
+      return undefined
+    }
+
+    function renderInlineMarkdown(source, keyPrefix = 'md-inline') {
+      const s = String(source)
+      const nodes = []
+      let buffer = ''
+      let counter = 0
+      const flush = () => { if (buffer !== '') { nodes.push(buffer); buffer = '' } }
+      const nextKey = () => keyPrefix + '-' + (counter++)
+      const add = (type, props = {}, ...children) => {
+        nodes.push(h(type, { ...props, key: nextKey() }, ...children))
+      }
+      let i = 0
+      while (i < s.length) {
+        const ch = s[i]
+        if (ch === '\\' && i + 1 < s.length) { buffer += s[i + 1]; i += 2; continue }
+        if (ch === '`') {
+          let j = i + 1
+          while (s[j] === '`') j++
+          const fence = '`'.repeat(j - i)
+          const end = s.indexOf(fence, j)
+          if (end >= 0) {
+            flush()
+            add('code', { className: 'dsh-cpa-md-inline-code' }, s.slice(j, end))
+            i = end + fence.length
+            continue
+          }
+          buffer += ch
+          i++
+          continue
+        }
+        if (ch === '!' && s[i + 1] === '[') {
+          const match = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(s.slice(i))
+          if (match) {
+            const safe = safeMarkdownUrl(match[2], true)
+            flush()
+            if (safe !== undefined) add('img', { className: 'dsh-cpa-md-image', src: safe, alt: match[1], loading: 'lazy' })
+            else buffer += match[1]
+            i += match[0].length
+            continue
+          }
+        }
+        if (ch === '[') {
+          const match = /^\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(s.slice(i))
+          if (match) {
+            const safe = safeMarkdownUrl(match[2], false)
+            flush()
+            if (safe !== undefined) {
+              add('a', { className: 'dsh-cpa-md-link', href: safe, target: '_blank', rel: 'noopener noreferrer' },
+                ...renderInlineMarkdown(match[1], nextKey()))
+            } else {
+              buffer += match[1]
+            }
+            i += match[0].length
+            continue
+          }
+        }
+        if (s.startsWith('**', i) || s.startsWith('__', i)) {
+          const marker = s.slice(i, i + 2)
+          const end = s.indexOf(marker, i + 2)
+          if (end > i + 2) {
+            flush()
+            add('strong', {}, ...renderInlineMarkdown(s.slice(i + 2, end), nextKey()))
+            i = end + 2
+            continue
+          }
+        }
+        if (s.startsWith('~~', i)) {
+          const end = s.indexOf('~~', i + 2)
+          if (end > i + 2) {
+            flush()
+            add('del', {}, ...renderInlineMarkdown(s.slice(i + 2, end), nextKey()))
+            i = end + 2
+            continue
+          }
+        }
+        if ((ch === '*' || ch === '_') && s[i + 1] !== ch) {
+          const end = s.indexOf(ch, i + 1)
+          if (end > i + 1) {
+            flush()
+            add('em', {}, ...renderInlineMarkdown(s.slice(i + 1, end), nextKey()))
+            i = end + 1
+            continue
+          }
+        }
+        buffer += ch
+        i++
+      }
+      flush()
+      return nodes
+    }
+
+    function splitMarkdownTableRow(line) {
+      let row = line.trim()
+      if (row.startsWith('|')) row = row.slice(1)
+      if (row.endsWith('|')) row = row.slice(0, -1)
+      return row.split('|').map((cell) => cell.trim())
+    }
+
+    function isMarkdownTableSeparator(line) {
+      return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line)
+    }
+
+    function renderMarkdown(text, keyPrefix = 'md') {
+      const lines = String(text).replace(/\r\n?/g, '\n').split('\n')
+      const blocks = []
+      let i = 0
+      let blockKey = 0
+      const addBlock = (type, props, ...children) => {
+        blocks.push(h(type, { key: keyPrefix + '-' + (blockKey++), ...props }, ...children))
+      }
+      while (i < lines.length) {
+        const line = lines[i]
+        if (/^\s*$/.test(line)) { i++; continue }
+        const fenceMatch = /^\s*(```|~~~)\s*([^`]*)$/.exec(line)
+        if (fenceMatch) {
+          const fence = fenceMatch[1][0]
+          const info = fenceMatch[2].trim().split(/\s+/)[0] || ''
+          const code = []
+          i++
+          const close = fence === '`' ? /^\s*```+\s*$/ : /^\s*~~~+\s*$/
+          while (i < lines.length && !close.test(lines[i])) { code.push(lines[i]); i++ }
+          if (i < lines.length) i++
+          const lang = languageOfFence(info)
+          addBlock('pre', { className: 'dsh-cpa-md-pre' },
+            h('code', { className: 'dsh-cpa-md-code' }, ...renderCodeTokens(tokenizeCode(code.join('\n'), lang))))
+          continue
+        }
+        const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+        if (heading) {
+          const level = Math.min(heading[1].length, 6)
+          addBlock('h' + level, { className: 'dsh-cpa-md-heading' },
+            ...renderInlineMarkdown(heading[2], keyPrefix + '-h' + blockKey))
+          i++
+          continue
+        }
+        if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+          addBlock('hr', { className: 'dsh-cpa-md-hr' })
+          i++
+          continue
+        }
+        if (/^\s*>/.test(line)) {
+          const quote = []
+          while (i < lines.length && /^\s*>/.test(lines[i])) {
+            quote.push(lines[i].replace(/^\s*>\s?/, ''))
+            i++
+          }
+          addBlock('blockquote', { className: 'dsh-cpa-md-quote' },
+            ...renderMarkdown(quote.join('\n'), keyPrefix + '-q' + blockKey))
+          continue
+        }
+        if (line.includes('|') && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1])) {
+          const header = splitMarkdownTableRow(line)
+          i += 2
+          const rows = []
+          while (i < lines.length && !/^\s*$/.test(lines[i]) && lines[i].includes('|')) {
+            rows.push(splitMarkdownTableRow(lines[i]))
+            i++
+          }
+          addBlock('table', { className: 'dsh-cpa-md-table' },
+            h('thead', { key: 'head' },
+              h('tr', {},
+                ...header.map((cell, index) =>
+                  h('th', { key: index }, ...renderInlineMarkdown(cell, keyPrefix + '-th' + index))))),
+            rows.length > 0
+              ? h('tbody', { key: 'body' },
+                ...rows.map((row, rowIndex) =>
+                  h('tr', { key: rowIndex },
+                    ...header.map((_, cellIndex) =>
+                      h('td', { key: cellIndex },
+                        ...renderInlineMarkdown(row[cellIndex] || '', keyPrefix + '-td' + rowIndex + '-' + cellIndex))))))
+              : null)
+          continue
+        }
+        if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) {
+          const ordered = /^\s*\d+[.)]\s+/.test(line)
+          const items = []
+          let itemIndex = 0
+          while (i < lines.length && /^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[i])) {
+            const itemMatch = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(lines[i])
+            let itemText = itemMatch[1]
+            let task = null
+            const checkbox = /^\[([ xX])\]\s+(.*)$/.exec(itemText)
+            if (checkbox) {
+              task = checkbox[1].toLowerCase() === 'x' ? '☑' : '☐'
+              itemText = checkbox[2]
+            }
+            items.push(h('li', { key: keyPrefix + '-li' + itemIndex },
+              task === null ? null : h('span', { className: 'dsh-cpa-md-task' }, task + ' '),
+              ...renderInlineMarkdown(itemText, keyPrefix + '-li' + itemIndex)))
+            itemIndex++
+            i++
+          }
+          addBlock(ordered ? 'ol' : 'ul', { className: 'dsh-cpa-md-list' }, ...items)
+          continue
+        }
+        const paragraph = [line]
+        i++
+        while (i < lines.length && !/^\s*$/.test(lines[i])
+          && !/^\s*(```|~~~)/.test(lines[i])
+          && !/^#{1,6}\s+/.test(lines[i])
+          && !/^\s*>/.test(lines[i])
+          && !/^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[i])
+          && !/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(lines[i])) {
+          paragraph.push(lines[i])
+          i++
+        }
+        addBlock('p', { className: 'dsh-cpa-md-p' },
+          ...renderInlineMarkdown(paragraph.join('\n'), keyPrefix + '-p' + blockKey))
+      }
+      return blocks
+    }
+
     function ProjectFilesModalHost(props) {
       const state = props.useModal((value) => value)
       const treeState = props.useTree(state && state.sessionId !== null ? state.sessionId : null, (value) => value)
@@ -2967,6 +3472,7 @@ window.__ModuleLoader__.load({
         loadMoreFile,
         reloadFile,
         setWrap,
+        setMarkdownSource,
         openInPreview,
         canOpenPreview,
         t,
@@ -3041,6 +3547,11 @@ window.__ModuleLoader__.load({
       const tree = treeState || { root: null, title: '', entries: [], directories: {}, expanded: [], error: null }
       const viewer = viewerState || { sessionId: null, tabs: [], activePath: null, files: {}, wrap: false }
       const activeFile = viewer.activePath !== null && viewer.files ? viewer.files[viewer.activePath] : null
+      const activeLanguage = activeFile && typeof activeFile.path === 'string'
+        ? languageOfFile(activeFile.path)
+        : 'plain'
+      const activeIsMarkdown = activeLanguage === 'markdown'
+      const markdownPreview = activeIsMarkdown && viewer.markdownSource !== true
       const treeLoading = tree.directories
         ? Object.values(tree.directories).some((value) => value && value.loading === true)
         : false
@@ -3111,24 +3622,38 @@ window.__ModuleLoader__.load({
               }, t('files.openPreview'))
               : null))
       } else {
-        const lines = activeFile.text === '' ? [] : activeFile.text.split('\n')
-        editor = h('div', {
-          className: 'dsh-cpa-ide-code' + (viewer.wrap === true ? ' dsh-cpa-ide-code-wrap' : ''),
-          role: 'region',
-          'aria-label': activeFile.path,
-        },
-          ...lines.map((line, index) => h('div', { key: index, className: 'dsh-cpa-ide-line' },
-            h('span', { className: 'dsh-cpa-ide-ln', 'aria-hidden': 'true' }, String(index + 1)),
-            h('span', { className: 'dsh-cpa-ide-text' }, line === '' ? ' ' : line))),
-          activeFile.error ? h('div', { className: 'dsh-cpa-ide-code-error', role: 'alert' }, activeFile.error) : null,
-          activeFile.loading ? h('div', { className: 'dsh-cpa-ide-code-status', role: 'status' }, t('files.loading')) : null,
-          !activeFile.loading && !activeFile.error && activeFile.eof !== true
-            ? h('button', {
-              type: 'button',
-              className: 'dsh-cpa-ide-loadmore',
-              onClick: () => { if (typeof loadMoreFile === 'function') loadMoreFile(activeFile.path) },
-            }, t('files.loadMore'))
-            : null)
+        const statusNodes = []
+        if (activeFile.error) {
+          statusNodes.push(h('div', { key: 'error', className: 'dsh-cpa-ide-code-error', role: 'alert' }, activeFile.error))
+        }
+        if (activeFile.loading) {
+          statusNodes.push(h('div', { key: 'loading', className: 'dsh-cpa-ide-code-status', role: 'status' }, t('files.loading')))
+        }
+        if (!activeFile.loading && !activeFile.error && activeFile.eof !== true) {
+          statusNodes.push(h('button', {
+            key: 'more',
+            type: 'button',
+            className: 'dsh-cpa-ide-loadmore',
+            onClick: () => { if (typeof loadMoreFile === 'function') loadMoreFile(activeFile.path) },
+          }, t('files.loadMore')))
+        }
+        if (markdownPreview) {
+          editor = h('div', { className: 'dsh-cpa-ide-markdown' },
+            h('div', { key: 'content', className: 'dsh-cpa-md' }, ...renderMarkdown(activeFile.text, 'md')),
+            ...statusNodes)
+        } else {
+          const tokenLines = activeFile.text === '' ? [] : codeTokenLines(activeFile.text, activeLanguage)
+          editor = h('div', {
+            className: 'dsh-cpa-ide-code' + (viewer.wrap === true ? ' dsh-cpa-ide-code-wrap' : ''),
+            role: 'region',
+            'aria-label': activeFile.path,
+          },
+            ...tokenLines.map((tokens, index) => h('div', { key: index, className: 'dsh-cpa-ide-line' },
+              h('span', { className: 'dsh-cpa-ide-ln', 'aria-hidden': 'true' }, String(index + 1)),
+              h('span', { className: 'dsh-cpa-ide-text' },
+                ...(tokens.length === 0 ? [' '] : renderCodeTokens(tokens))))),
+            ...statusNodes)
+        }
       }
       return h(React.Fragment, null,
         h('style', { key: 'style' }, CSS),
@@ -3220,7 +3745,7 @@ window.__ModuleLoader__.load({
                         }, cpaCloseIcon()))
                     })),
                   h('div', { key: 'tabtools', className: 'dsh-cpa-ide-tabtools' },
-                    activeFile !== null && activeFile !== undefined
+                    activeFile !== null && activeFile !== undefined && !markdownPreview
                       ? h('button', {
                         type: 'button',
                         className: 'dsh-cpa-ide-tool' + (viewer.wrap === true ? ' dsh-cpa-ide-tool-active' : ''),
@@ -3233,6 +3758,17 @@ window.__ModuleLoader__.load({
                 activeFile !== null && activeFile !== undefined
                   ? h('div', { key: 'filebar', className: 'dsh-cpa-ide-filebar' },
                     h('span', { className: 'dsh-cpa-ide-filepath', title: activeFile.path }, activeFile.path),
+                    activeIsMarkdown
+                      ? h('button', {
+                        type: 'button',
+                        className: 'dsh-cpa-ide-tool',
+                        title: markdownPreview ? t('files.markdownSource') : t('files.markdownPreview'),
+                        'aria-label': markdownPreview ? t('files.markdownSource') : t('files.markdownPreview'),
+                        onClick: () => {
+                          if (typeof setMarkdownSource === 'function') setMarkdownSource(markdownPreview)
+                        },
+                      }, markdownPreview ? t('files.markdownSource') : t('files.markdownPreview'))
+                      : null,
                     previewAvailable
                       ? h('button', {
                         type: 'button',
@@ -3336,6 +3872,11 @@ window.__ModuleLoader__.load({
       createProjectFilesManager,
       createProjectFileViewerManager,
       fileErrorText,
+      languageOfFile,
+      languageOfFence,
+      tokenizeCode,
+      codeTokenLines,
+      renderMarkdown,
       createPromptManager,
       createSessionController,
       buildRows,
@@ -3670,6 +4211,7 @@ window.__ModuleLoader__.load({
               loadMoreFile: (path) => viewerManager.loadMoreFile(path),
               reloadFile: (path) => viewerManager.reloadFile(path),
               setWrap: (value) => viewerManager.setWrap(value),
+              setMarkdownSource: (value) => viewerManager.setMarkdownSource(value),
               openInPreview,
               canOpenPreview: previewOpenable,
             }),

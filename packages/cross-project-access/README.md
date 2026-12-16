@@ -75,12 +75,14 @@ the left side stays blank until a file is selected. The project selector lists
 the Session's Environment projects:
 registered workspaces and unregistered Git roots; hidden projects are omitted.
 Clicking a file opens or activates its tab and reads paged UTF-8 text with line
-numbers, a wrap toggle, and a **Load more** control for long files. Binary or
-non-text files show a localized error with **Retry** and, when the right
-Sidebar is available, **Open in preview**. New files reuse one italic preview
-tab; double-click a file in the tree or double-click the preview tab to pin it
-as a dedicated tab. Switching projects clears the open file tabs and loads the
-new tree.
+numbers, syntax highlighting for common languages, a wrap toggle, and a
+**Load more** control for long files. Markdown files render headings, lists,
+inline styles, code blocks, links, and tables; a toolbar control switches
+between rendered Markdown and source. Binary or non-text files show a localized
+error with **Retry** and, when the right Sidebar is available, **Open in
+preview**. New files reuse one italic preview tab; double-click a file in the
+tree or double-click the preview tab to pin it as a dedicated tab. Switching
+projects clears the open file tabs and loads the new tree.
 
 The Host only lists the current workspace root, registered workspace roots, or
 Git roots that contain a path accessed by the Session, and rejects symlinked
@@ -109,8 +111,10 @@ unavailable it shows a localized error instead of files.
 - Prompt records live in this browser's `localStorage`. Another browser or
   cleared storage prompts again, while hiding follows the Host settings.
 - Project files are read-only, do not watch the filesystem, and must be
-  refreshed manually. The code view is plain monospace text with line numbers,
-  not a syntax-highlighting editor; it has no editing or search, and file tabs
-  are kept only in memory while the dialog is open.
+  refreshed manually. The code view is monospace with line numbers and a
+  lightweight syntax highlighter rather than a full language server; it
+  has no editing or search, and file tabs are kept only in memory while the
+  dialog is open. Markdown rendering covers common syntax; raw HTML and
+  relative image paths are not rendered as HTML/images.
 - Hidden dotfiles are always shown dimmed; there is no show-hidden toggle, and
   the explorer width is fixed.

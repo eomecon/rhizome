@@ -2628,15 +2628,122 @@ test('project file viewer manager reuses one preview tab and pins on request', a
     assert.equal(manager.store.get().activePath, '/b/repo/b.txt')
     manager.setWrap(true)
     assert.equal(manager.store.get().wrap, true)
+    manager.setMarkdownSource(true)
+    assert.equal(manager.store.get().markdownSource, true)
     manager.closeFile('/b/repo/bad.txt')
     assert.deepEqual(manager.store.get().tabs, ['/b/repo/b.txt'])
     assert.equal(manager.store.get().activePath, '/b/repo/b.txt')
     manager.reset('s1')
     assert.deepEqual(manager.store.get().tabs, [])
     assert.equal(manager.store.get().wrap, true)
+    assert.equal(manager.store.get().markdownSource, true)
   } finally {
     manager.dispose()
   }
+})
+
+test('syntax highlighter tokenizes keywords, strings, numbers, comments, and HTML tags', () => {
+  const tokens = T.tokenizeCode('const x = "hi" // note\nreturn 42', 'js')
+  const pick = (type) => tokens.filter((token) => token.type === type).map((token) => token.text)
+  assert.ok(pick('keyword').includes('const'))
+  assert.deepEqual(pick('string'), ['"hi"'])
+  assert.ok(pick('number').includes('42'))
+  assert.equal(pick('comment')[0], '// note')
+  const html = T.tokenizeCode('<div class="x">hi</div>', 'html')
+  assert.ok(html.some((token) => token.type === 'tag' && token.text === '<div'))
+  assert.ok(html.some((token) => token.type === 'attribute' && token.text === 'class'))
+  assert.equal(T.languageOfFile('README.md'), 'markdown')
+})
+
+test('Markdown renderer renders headings, inline styles, code blocks, links, and tables', () => {
+  const nodes = T.renderMarkdown(
+    '# Title\n\n- **bold** and `code`\n\n```js\nconst x = 1\n```\n\n[docs](https://example.com)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n[bad](javascript:alert(1))',
+    'test',
+  )
+  assert.equal(findNodes(nodes, (node) => node.type === 'h1').length, 1)
+  assert.equal(textOf(findNodes(nodes, (node) => node.type === 'h1')[0]), 'Title')
+  assert.equal(textOf(findNodes(nodes, (node) => node.type === 'strong')[0]), 'bold')
+  assert.equal(
+    textOf(findNodes(nodes, (node) =>
+      node.type === 'code' && node.props.className === 'dsh-cpa-md-inline-code')[0]),
+    'code',
+  )
+  const pre = findNodes(nodes, (node) => node.type === 'pre')[0]
+  assert.ok(pre)
+  assert.ok(findNodes(pre, (node) =>
+    node.type === 'span' && node.props.className === 'dsh-cpa-tok-keyword').length > 0)
+  const links = findNodes(nodes, (node) => node.type === 'a')
+  assert.equal(links.length, 1)
+  assert.equal(links[0].props.href, 'https://example.com')
+  assert.equal(findNodes(nodes, (node) => node.type === 'table').length, 1)
+  assert.equal(findNodes(nodes, (node) => node.type === 'th').length, 2)
+  assert.ok(textOf(nodes).includes('bad'))
+})
+
+test('ProjectFilesModal renders Markdown preview and toggles to source view', () => {
+  const markdown = '# Hello\n\n**bold** and `code`\n\n```js\nconst x = 1\n```'
+  const baseViewer = {
+    sessionId: 's1',
+    tabs: ['/b/repo/README.md'],
+    activePath: '/b/repo/README.md',
+    files: {
+      '/b/repo/README.md': {
+        path: '/b/repo/README.md', name: 'README.md', text: markdown,
+        lines: 7, loading: false, error: null, eof: true, nextOffset: 8, preview: false,
+      },
+    },
+    wrap: false,
+    markdownSource: false,
+  }
+  const calls = []
+  const makeProps = (viewerState) => ({
+    state: { open: true, sessionId: 's1', root: '/b/repo', title: 'repo' },
+    treeState: {
+      root: '/b/repo',
+      title: 'repo',
+      entries: [{ path: '/b/repo/README.md', name: 'README.md', kind: 'file' }],
+      directories: { '/b/repo': {} },
+      expanded: [],
+      error: null,
+    },
+    viewerState,
+    transport: { status: 'ready' },
+    useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
+    openProject() {},
+    close() {},
+    refresh() {},
+    toggleDirectory() {},
+    openFile() {},
+    closeFile() {},
+    setActiveFile() {},
+    loadMoreFile() {},
+    reloadFile() {},
+    setWrap() {},
+    setMarkdownSource: (value) => calls.push(value),
+    openInPreview() {},
+    canOpenPreview() { return false },
+    t: tf,
+    renderFactorySlot(name, input) {
+      return { type: 'tree', name, input, props: {} }
+    },
+  })
+  const preview = T.ProjectFilesModal(makeProps(baseViewer))
+  assert.equal(findNodes(preview, (node) => node.props.className === 'dsh-cpa-md').length, 1)
+  assert.equal(textOf(findNodes(preview, (node) => node.type === 'h1')[0]), 'Hello')
+  assert.ok(findNodes(preview, (node) =>
+    node.type === 'span' && node.props.className === 'dsh-cpa-tok-keyword').length > 0)
+  const toggle = findNodes(preview, (node) =>
+    node.type === 'button' && node.props.title === 'files.markdownSource')[0]
+  assert.ok(toggle)
+  toggle.props.onClick()
+  assert.deepEqual(calls, [true])
+  const source = T.ProjectFilesModal(makeProps({ ...baseViewer, markdownSource: true }))
+  assert.equal(findNodes(source, (node) => node.props.className === 'dsh-cpa-md').length, 0)
+  assert.equal(findNodes(source, (node) => node.props.className === 'dsh-cpa-ide-code').length, 1)
+  assert.equal(
+    findNodes(source, (node) => node.type === 'button' && node.props.title === 'files.markdownPreview').length,
+    1,
+  )
 })
 
 test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions', () => {
@@ -2676,6 +2783,7 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
   const calls = {
     openProject: [], close: 0, refresh: 0, toggle: [], openFile: [], closeFile: [],
     active: [], loadMore: [], reload: [], wrap: [], preview: [], pinFile: [], tree: null,
+    markdownSource: [],
   }
   const props = {
     state: modalState,
@@ -2693,6 +2801,7 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
     loadMoreFile: (...args) => calls.loadMore.push(args),
     reloadFile: (...args) => calls.reload.push(args),
     setWrap: (value) => calls.wrap.push(value),
+    setMarkdownSource: (value) => calls.markdownSource.push(value),
     pinFile: (...args) => calls.pinFile.push(args),
     openInPreview: (...args) => calls.preview.push(args),
     canOpenPreview: () => true,
@@ -2781,6 +2890,7 @@ test('ProjectFilesModal leaves the left side blank until a file is selected', ()
     loadMoreFile() {},
     reloadFile() {},
     setWrap() {},
+    setMarkdownSource() {},
     pinFile() {},
     openInPreview() {},
     canOpenPreview() { return false },
@@ -2888,6 +2998,7 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
       'useModal', 'useTree', 'useViewer', 'useProjects', 'useFilesTransport', 'openProject',
       'close', 'refresh', 'toggleDirectory', 'openFile', 'closeFile', 'setActiveFile',
       'loadMoreFile', 'reloadFile', 'setWrap', 'pinFile', 'openInPreview', 'canOpenPreview',
+      'setMarkdownSource',
     ]) {
       assert.equal(typeof modalFace[name], 'function', `missing modal face.${name}`)
     }
@@ -2942,6 +3053,8 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
       modalFace.useViewer('s1', (value) => value).files['/b/repo/a.txt'].preview,
       false,
     )
+    modalFace.setMarkdownSource(true)
+    assert.equal(modalFace.useViewer('s1', (value) => value).markdownSource, true)
 
     actionFace.openProjectFiles('/b/lib', 'Lib')
     assert.equal(modalFace.useModal((value) => value).root, '/b/lib')
