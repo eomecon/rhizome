@@ -28,8 +28,8 @@ dsh plugin --profile web add ./packages/session-workspace-migration
 For Web Plugin Manager installation, pass the absolute directory of the
 specific package under `packages/`.
 
-After publishing to npm, install by package name:
+Install from GitHub Packages:
 
 ```sh
-dsh plugin --profile web add dsh-session-workspace-migration
+dsh plugin --profile web add @eomecon/dsh-session-workspace-migration
 ```

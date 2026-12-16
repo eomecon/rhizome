@@ -4,16 +4,24 @@ Moves a DSH session's committed history into another registered workspace.
 
 ## Install
 
-From npm:
+From GitHub Packages (requires a GitHub token with `read:packages`):
 
 ```sh
-dsh plugin --profile web add dsh-session-workspace-migration
+npm config set @eomecon:registry https://npm.pkg.github.com
+npm config set //npm.pkg.github.com/:_authToken <GITHUB_TOKEN>
+dsh plugin --profile web add @eomecon/dsh-session-workspace-migration
 ```
 
 From this monorepo:
 
 ```sh
 dsh plugin --profile web add ./packages/session-workspace-migration
+```
+
+Or install directly from this repository's subdirectory:
+
+```text
+git+https://github.com/eomecon/rhizome.git#<commit>&path:/packages/session-workspace-migration
 ```
 
 ## Usage

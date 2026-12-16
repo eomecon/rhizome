@@ -1,5 +1,5 @@
 {
-  "name": "dsh-session-workspace-migration",
+  "name": "@eomecon/dsh-session-workspace-migration",
   "version": "1.0.0",
   "type": "module",
   "description": "Move a DSH session's complete history into another workspace from the session row menu.",
@@ -21,6 +21,9 @@
     "url": "https://github.com/eomecon/rhizome/issues"
   },
   "homepage": "https://github.com/eomecon/rhizome#readme",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

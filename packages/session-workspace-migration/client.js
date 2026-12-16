@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-session-workspace-migration',
+  id: '@eomecon/dsh-session-workspace-migration',
   factory(require) {
     const React = require('react')
     const h = React.createElement
