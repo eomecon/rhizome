@@ -68,9 +68,11 @@ Session's current workspace root. All three open a large IDE-style **Project
 files** dialog over the app, without creating a Session or changing the
 Session's workspace, working directory, or permissions.
 
-Press **Ctrl+B** (Windows/Linux) or **Cmd+B** (macOS) to open the dialog for
-the current workspace as well. Pressing it again while the dialog is already
-open leaves the open file tabs untouched.
+Press **Ctrl+B** then **P** (Windows/Linux) or **Cmd+B** then **P** (macOS), like
+a tmux prefix chord, to open the dialog for the current workspace. The prefix
+waits up to 1.2 seconds for the following key; pressing another key cancels it.
+Pressing the chord while the dialog is already open leaves the open file tabs
+untouched.
 
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree

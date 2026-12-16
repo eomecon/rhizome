@@ -3082,28 +3082,49 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
   }
 })
 
-test('workspace files shortcut recognizes Ctrl+B and Cmd+B only', () => {
-  const event = (overrides = {}) => ({
+test('workspace files shortcut uses a tmux-style Ctrl/Cmd+B prefix then P', () => {
+  const prefix = (overrides = {}) => ({
     code: 'KeyB',
     ctrlKey: true,
     metaKey: false,
     altKey: false,
     shiftKey: false,
+    repeat: false,
     isComposing: false,
     defaultPrevented: false,
     ...overrides,
   })
-  assert.equal(T.isWorkspaceFilesShortcut(event()), true)
-  assert.equal(T.isWorkspaceFilesShortcut(event({ ctrlKey: false, metaKey: true })), true)
-  assert.equal(T.isWorkspaceFilesShortcut(event({ ctrlKey: false, metaKey: false })), false)
-  assert.equal(T.isWorkspaceFilesShortcut(event({ altKey: true })), false)
-  assert.equal(T.isWorkspaceFilesShortcut(event({ shiftKey: true })), false)
-  assert.equal(T.isWorkspaceFilesShortcut(event({ code: 'KeyP' })), false)
-  assert.equal(T.isWorkspaceFilesShortcut(event({ isComposing: true })), false)
-  assert.equal(T.isWorkspaceFilesShortcut(event({ defaultPrevented: true })), false)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix()), true)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ ctrlKey: false, metaKey: true })), true)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ ctrlKey: false, metaKey: false })), false)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ altKey: true })), false)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ shiftKey: true })), false)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ repeat: true })), false)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ code: 'KeyP' })), false)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ isComposing: true })), false)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ defaultPrevented: true })), false)
+  const command = (overrides = {}) => ({
+    code: 'KeyP',
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    isComposing: false,
+    defaultPrevented: false,
+    ...overrides,
+  })
+  assert.equal(T.isWorkspaceFilesCommand(command()), true)
+  assert.equal(T.isWorkspaceFilesCommand(command({ shiftKey: true })), true)
+  assert.equal(T.isWorkspaceFilesCommand(command({ ctrlKey: true })), false)
+  assert.equal(T.isWorkspaceFilesCommand(command({ metaKey: true })), false)
+  assert.equal(T.isWorkspaceFilesCommand(command({ altKey: true })), false)
+  assert.equal(T.isWorkspaceFilesCommand(command({ code: 'KeyB' })), false)
+  assert.equal(T.isWorkspaceFilesCommand(command({ isComposing: true })), false)
+  assert.equal(T.isWorkspaceFilesCommand(command({ defaultPrevented: true })), false)
 })
 
-test('apply binds Ctrl+B / Cmd+B to open the workspace files dialog', async () => {
+test('apply binds Ctrl+B / Cmd+B then P to open the workspace files dialog', async () => {
   const listeners = new Map()
   const fakeDocument = {
     addEventListener(type, listener) { listeners.set(type, listener) },
@@ -3123,6 +3144,7 @@ test('apply binds Ctrl+B / Cmd+B to open the workspace files dialog', async () =
       metaKey: false,
       altKey: false,
       shiftKey: false,
+      repeat: false,
       isComposing: false,
       defaultPrevented: false,
       stopped: false,
@@ -3142,22 +3164,44 @@ test('apply binds Ctrl+B / Cmd+B to open the workspace files dialog', async () =
     const handler = listeners.get('keydown')
     assert.equal(typeof handler, 'function')
 
-    const ignored = makeEvent({ altKey: true })
-    handler(ignored)
-    assert.equal(ignored.defaultPrevented, false)
+    const commandAlone = makeEvent({ code: 'KeyP', ctrlKey: false })
+    handler(commandAlone)
+    assert.equal(commandAlone.defaultPrevented, false)
     assert.equal(modalFace.useModal((value) => value).open, false)
 
-    const opened = makeEvent()
-    handler(opened)
-    assert.equal(opened.defaultPrevented, true)
-    assert.equal(opened.stopped, true)
+    const ignoredPrefix = makeEvent({ altKey: true })
+    handler(ignoredPrefix)
+    assert.equal(ignoredPrefix.defaultPrevented, false)
+    handler(makeEvent({ code: 'KeyP', ctrlKey: false }))
+    assert.equal(modalFace.useModal((value) => value).open, false)
+
+    const prefix = makeEvent()
+    handler(prefix)
+    assert.equal(prefix.defaultPrevented, true)
+    assert.equal(prefix.stopped, true)
+    assert.equal(modalFace.useModal((value) => value).open, false)
+    const command = makeEvent({ code: 'KeyP', ctrlKey: false })
+    handler(command)
+    assert.equal(command.defaultPrevented, true)
+    assert.equal(command.stopped, true)
     assert.equal(modalFace.useModal((value) => value).open, true)
     assert.equal(modalFace.useModal((value) => value).root, '/a/proj')
 
-    const again = makeEvent({ ctrlKey: false, metaKey: true })
-    handler(again)
-    assert.equal(again.defaultPrevented, true)
+    handler(makeEvent())
+    handler(makeEvent({ code: 'KeyP', ctrlKey: false }))
+    assert.equal(modalFace.useModal((value) => value).open, true)
     assert.equal(modalFace.useModal((value) => value).root, '/a/proj')
+
+    modalFace.close()
+    assert.equal(modalFace.useModal((value) => value).open, false)
+    handler(makeEvent())
+    const cancel = makeEvent({ code: 'KeyX', ctrlKey: false })
+    handler(cancel)
+    assert.equal(cancel.defaultPrevented, false)
+    const afterCancel = makeEvent({ code: 'KeyP', ctrlKey: false })
+    handler(afterCancel)
+    assert.equal(afterCancel.defaultPrevented, false)
+    assert.equal(modalFace.useModal((value) => value).open, false)
   } finally {
     for (const effect of fixture.effects) {
       if (effect.cleanup) effect.cleanup()

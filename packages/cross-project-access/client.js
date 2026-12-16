@@ -1327,11 +1327,18 @@ window.__ModuleLoader__.load({
         + normalized.split('/').map(encode).join('/')
     }
 
-    function isWorkspaceFilesShortcut(event) {
+    function isWorkspaceFilesPrefix(event) {
       if (!event || event.defaultPrevented === true || event.isComposing === true) return false
       if (event.code !== 'KeyB') return false
       if (!(event.metaKey === true || event.ctrlKey === true)) return false
-      return event.altKey !== true && event.shiftKey !== true
+      if (event.altKey === true || event.shiftKey === true) return false
+      return event.repeat !== true
+    }
+
+    function isWorkspaceFilesCommand(event) {
+      if (!event || event.defaultPrevented === true || event.isComposing === true) return false
+      if (event.code !== 'KeyP') return false
+      return event.ctrlKey !== true && event.metaKey !== true && event.altKey !== true
     }
 
     function projectFilesFromSnapshot(snapshot) {
@@ -3874,7 +3881,8 @@ window.__ModuleLoader__.load({
       normalizeSuppressed,
       createSuppressionManager,
       sessionFileAddress,
-      isWorkspaceFilesShortcut,
+      isWorkspaceFilesPrefix,
+      isWorkspaceFilesCommand,
       projectFilesFromSnapshot,
       projectFilesTabKey,
       createProjectFilesManager,
@@ -4137,26 +4145,61 @@ window.__ModuleLoader__.load({
           if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
             return () => {}
           }
-          const onKeyDown = (event) => {
-            if (!isWorkspaceFilesShortcut(event)) return
-            const current = modalStore.get()
-            if (current.open === true) {
-              if (typeof event.preventDefault === 'function') event.preventDefault()
-              return
+          let pending = false
+          let timer = null
+          const clearPending = () => {
+            pending = false
+            if (timer !== null) {
+              if (typeof clearTimeout === 'function') clearTimeout(timer)
+              timer = null
             }
+          }
+          const openForCurrentSession = () => {
+            const current = modalStore.get()
+            if (current.open === true) return true
             const sidebarRight = sidebarRightOf()
             const mounted = sidebarRight && sidebarRight.mounted
               && typeof sidebarRight.mounted.getSnapshot === 'function'
               ? sidebarRight.mounted.getSnapshot()
               : undefined
             const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
-            if (typeof sessionId !== 'string' || sessionId === '') return
-            if (!openSessionWorkspace(sessionId)) return
+            if (typeof sessionId !== 'string' || sessionId === '') return false
+            return openSessionWorkspace(sessionId)
+          }
+          const onKeyDown = (event) => {
+            if (pending) {
+              if (isWorkspaceFilesCommand(event)) {
+                clearPending()
+                if (typeof event.preventDefault === 'function') event.preventDefault()
+                if (typeof event.stopPropagation === 'function') event.stopPropagation()
+                openForCurrentSession()
+                return
+              }
+              if (isWorkspaceFilesPrefix(event)) {
+                clearPending()
+                if (typeof event.preventDefault === 'function') event.preventDefault()
+                if (typeof event.stopPropagation === 'function') event.stopPropagation()
+                return
+              }
+              clearPending()
+              return
+            }
+            if (!isWorkspaceFilesPrefix(event)) return
+            pending = true
             if (typeof event.preventDefault === 'function') event.preventDefault()
             if (typeof event.stopPropagation === 'function') event.stopPropagation()
+            if (typeof setTimeout === 'function') {
+              timer = setTimeout(() => {
+                pending = false
+                timer = null
+              }, 1200)
+            }
           }
           document.addEventListener('keydown', onKeyDown, true)
-          return () => document.removeEventListener('keydown', onKeyDown, true)
+          return () => {
+            clearPending()
+            document.removeEventListener('keydown', onKeyDown, true)
+          }
         }, 'cross-project-access.workspace-files-shortcut')
         const closeProjectFiles = () => {
           const current = modalStore.get()
