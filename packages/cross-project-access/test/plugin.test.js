@@ -2602,7 +2602,7 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
     files: {
       '/b/repo/a.txt': {
         path: '/b/repo/a.txt', name: 'a.txt', text: 'let a = 1\nconsole.log(a)',
-        lines: 2, loading: false, error: null, eof: true, nextOffset: 3,
+        lines: 2, loading: false, error: null, eof: false, nextOffset: 3,
       },
       '/b/repo/src/b.js': {
         path: '/b/repo/src/b.js', name: 'b.js', text: 'export default 1',
@@ -2677,10 +2677,12 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
   findNodes(element, (node) => node.type === 'button' && node.props.title === 'files.close')[0].props.onClick()
   findNodes(element, (node) => node.type === 'button' && node.props.title === 'files.wrap')[0].props.onClick()
   findNodes(element, (node) => node.type === 'button' && node.props.title === 'files.openPreview')[0].props.onClick()
+  findNodes(element, (node) => node.type === 'button' && textOf(node) === 'files.loadMore')[0].props.onClick()
   assert.equal(calls.refresh, 1)
   assert.equal(calls.close, 1)
   assert.deepEqual(calls.wrap, [true])
   assert.deepEqual(calls.preview, [['s1', '/b/repo/a.txt']])
+  assert.deepEqual(calls.loadMore, [['/b/repo/a.txt']])
 })
 
 test('apply wires the project files remote, IDE modal, switcher slot, and Environment action', async () => {

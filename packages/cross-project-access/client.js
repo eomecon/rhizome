@@ -459,9 +459,14 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-tertiary);
   user-select: none;
   font-variant-numeric: tabular-nums;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--dsw-alias-bg-layer-2);
 }
 .dsh-cpa-ide-text {
   flex: 1;
+  min-width: 0;
   padding-right: 16px;
   white-space: pre;
 }
