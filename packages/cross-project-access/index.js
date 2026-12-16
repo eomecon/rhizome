@@ -94,7 +94,7 @@ export function initState(header, inherited, platform = process.platform) {
   const root = normalizeRoot(header?.cwd, platform)
   return {
     // Invalid inherited counts are defensive input: treat them as a fresh log.
-    inherited: typeof inherited === 'number' && inherited >= 0 ? inherited : 0,
+    inherited: Number.isSafeInteger(inherited) && inherited >= 0 ? inherited : 0,
     cwd: root,
     remote: false,
     view: { root, accesses: [], truncated: false, remoteSkipped: false },

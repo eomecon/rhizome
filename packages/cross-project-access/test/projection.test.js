@@ -219,3 +219,8 @@ test('apply rejects when projection registration rejects', async () => {
   }
   await assert.rejects(host.apply(ctx), /registration failed/)
 })
+
+test('initState sanitizes non-integer and infinite inherited counts to zero', () => {
+  assert.equal(host.initState({ cwd: '/a/proj' }, 1.5, 'posix').inherited, 0)
+  assert.equal(host.initState({ cwd: '/a/proj' }, Infinity, 'posix').inherited, 0)
+})
