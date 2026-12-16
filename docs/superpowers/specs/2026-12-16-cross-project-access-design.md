@@ -12,7 +12,8 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 1. 从会话日志推断当前会话的工具调用**尝试访问**过哪些当前工作区之外的路径。
 2. 在 Web 页面右侧 Environment 区域显示这些外部项目及访问级别（只读/读写）。
 3. 对未注册的 git 根项目，自动弹出一次确认窗，用户确认后注册为 DSH 工作区。
-4. 已注册的工作区显示其工作区标题和路径；不属于任何工作区的路径归入“其他外部路径”，不静默丢弃。
+4. 只显示项目：已注册的工作区显示其工作区标题和路径；未注册的 git 根项目显示并提示注册；不属于任何项目的路径完全隐藏，不显示也不提示注册。
+5. 用户可以按项目根目录屏蔽项目；屏蔽列表保存在 Host 配置中，同一 Host 下的浏览器共享，并支持在 Environment 中管理恢复。
 
 访问统计口径是**尝试访问**：以 `tool/call` 事件的参数为准，不等待执行结果。调用后续成功、失败、被沙箱或审批拒绝，都会显示，因为用户需要知道模型尝试访问了什么。界面中每行的悬停说明注明“按工具调用参数统计的尝试访问”。
 
@@ -32,7 +33,7 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 - **外部项目**：外部路径所属的项目。项目可以是：
   - 已注册工作区：DSH 工作区注册表中已存在的目录；
   - 未注册 git 项目：外部路径向上找到的 git 仓库根（存在 `.git` 目录或 `.git` 文件），但没有对应的已注册工作区；
-  - 其他外部路径：不属于以上两类的路径。
+  - 其他外部路径：不属于以上两类的路径；用于内部归类，但界面不显示，也不提示注册。
 - **访问级别**：`read` 或 `write`。`write` 表示该路径被写类工具访问过；`read` 表示只被读类工具访问过；同一路径既读又写时记为 `write`，界面显示“读写”。
 
 ## 3. 总体架构
@@ -40,7 +41,9 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 插件包位于 `packages/cross-project-access/`，包名为 `@eomecon/dsh-cross-project-access`。包含两个入口：
 
 1. **Host 入口**（`index.js`）：注册一个 session projection，从会话日志纯函数地提取外部路径。
-2. **Client 入口**（`client.js`）：读取该 projection，对路径做项目分类，注册 Environment 行，并渲染自动注册确认窗。
+2. **Client 入口**（`client.js`）：读取该 projection，对路径做项目分类，注册 Environment 行，并渲染自动注册确认窗与屏蔽管理界面。
+
+Host 入口额外导出 schemastery `Config`，包含 volatile 字段 `suppressed: string[]`（项目根目录规范化路径，默认空数组），并把该字段通过 DSH 设置配置表单暴露给浏览器。Client 通过 `ctx.configForms.get('cross-project-access')` 读写该字段；该设置由 Host 持久化并跨浏览器共享。
 
 不新增自定义 Host Remote。Client 端只使用 DSH 现有的公开 Remote 和服务：
 
@@ -61,6 +64,7 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 - 依赖：`sessionProjections`（插件 `inject` 声明）。
 - schema：用 zod（与 DSH 自身的 projection 定义一致）。state 和 wire view 都做结构校验。
 - `wire.summary: false`：该值只供打开的会话在 Environment 行中读取，不进入会话列表摘要。
+- 配置：导出 schemastery `Config`，`suppressed` 为 volatile 数组字段；Host 通过 `settings.configure({ auto: false })` 关闭自动生成的设置页。
 
 ### 4.2 状态与 wire view
 
@@ -148,6 +152,7 @@ Client 入口返回 `{ inject, apply }`：
 - **可选能力**（缺失时降级）：
   - `remote.directoryPicker` 及其 `list` 方法、`remote.workspaceFiles` 及其 `stat` 方法、`remote.workspace` 及其 `create` 方法：它们是 `remote` 服务下按需出现的命名空间，通过 `ctx.get(...)` 探测；缺失或调用返回能力错误时按 5.5 处理。
   - 这些可选命名空间由 `dsh-api-remotes` 异步挂载；在每次分类和弹窗检查时用 `ctx.get(...)` 重新探测，不只在 `apply` 时探测一次。
+  - `configForms` 服务（由 `@deepseek-ai/dsh-client-ui-settings` 提供）：通过 `ctx.get('configForms')` 探测；缺失或对应配置表单不可用时，屏蔽按钮和管理入口隐藏，项目显示与注册提示照常工作。Client manifest 的 `dsh.client.inject` 声明该包以保证加载顺序。
   - `ctx.remote.$host.home`：是必需 `remote` 服务上的普通属性，不是 Cordis 服务，首个连接帧到达前为 `undefined`；其变化通过订阅 `connection/reset`（见 5.4）重新发布到界面。
   - `shell.overlay`：是槽位声明，不是 Cordis 服务，不能用 `ctx.get('shell.overlay')` 探测。覆盖层通过 `ctx.slots.inject('shell.overlay', () => ...)` 注册；该注册回调执行（或 `ctx.slots.spec('shell.overlay') !== undefined`）即视为可用；槽位声明不存在时回调不执行，视为不可用。
 - `sessions`、`workspaces` 的快照通过 `ctx.effect` 订阅；订阅句柄随插件卸载释放。
@@ -177,11 +182,12 @@ Client 入口返回 `{ inject, apply }`：
    - **目录列表错误语义**：
      - `directory-picker/unavailable`：该 Host 未提供可用的目录列表能力。停止整个会话的 git 根发现，进入降级状态（见 5.5），不再发起目录列表或 `stat` 调用。
      - `directory-picker/unreadable`：候选路径不可列出或不是目录，属于路径级失败，继续检查父目录。
-     - 其他 Remote 错误：停止该路径的向上查找，该路径归入“其他外部路径”。
+     - 其他 Remote 错误：停止该路径的向上查找，该路径作为未匹配路径内部保留。
    - **`stat` 错误语义**：`workspace-file/not-found`、`workspace-file/not-regular-file` 视为没有 `.git` 文件；其他错误视为没有 `.git` 文件，继续目录列表检测，不改变分类；`remote.workspaceFiles` 不可用时跳过全部 `.git` 文件检测。
    - 找到 git 根后，归入未注册 git 项目：名称为 git 根最后一段目录名，合并访问级别。
-   - 两者都未找到的路径归入“其他外部路径”，按首次出现顺序保留，最多保留 100 条不同路径。
-2. 结果由三组有序条目组成：已注册工作区（按首次命中顺序）、未注册 git 项目（按首次命中顺序）、其他外部路径。条目不记录路径数量。
+   - 两者都未找到的路径归入内部“其他外部路径”，按首次出现顺序保留，最多保留 100 条不同路径；它们不显示。
+2. 结果由三组有序条目组成：已注册工作区（按首次命中顺序）、未注册 git 项目（按首次命中顺序）、其他外部路径（内部保留但不显示）。条目本身不记录路径数量。
+   - 项目根目录位于 Host 屏蔽列表中的条目在展示和弹窗之前过滤掉。
 3. 目录列表和 `stat` 结果按“候选目录”缓存于当前分类代数内；输入变化或会话控制器销毁时全部失效。并发请求上限为 4；每次分类带递增代数，过期的异步结果丢弃。首版接受每次输入变化后重新列出候选目录的开销（每个会话的外部路径上限 100 条、每路径最多 64 级），不做跨代数缓存。
 
 ### 5.4 控制器与刷新触发
@@ -199,16 +205,16 @@ Client 入口返回 `{ inject, apply }`：
 - 快照状态包含 `phase`：`idle`、`classifying`、`ready`、`degraded`、`unavailable`。
   - `idle`：等待工作区基线就绪、等待显式投影刷新完成，或尚未读取；不分类、不提示，行不渲染。
   - `unavailable`：投影状态为 `error` / `migration-required`、显式刷新结束后仍无可用值，或工作区基线未就绪且处于 `error`；不分类、不提示，行不渲染。
-  - `classifying`：已同步算出已注册工作区条目，异步 git 发现进行中；行显示已注册工作区条目、`truncated` 和 `remoteSkipped` 提示，未决的外部路径暂不显示，待异步完成后再显示为未注册 git 项目或其他外部路径。
+  - `classifying`：已同步算出已注册工作区条目，异步 git 发现进行中；行显示已注册工作区条目、`truncated` 和 `remoteSkipped` 提示，未决的外部路径暂不显示，待异步完成后只把未注册 git 项目显示出来。
   - `ready`：分类完成；行显示全部条目。
-  - `degraded`：目录列表能力不可用；所有未匹配已注册工作区的外部路径直接归入其他外部路径，不显示未注册 git 项目，不弹注册确认窗。
+  - `degraded`：目录列表能力不可用；未匹配已注册工作区的路径内部归入其他外部路径但不显示，不显示未注册 git 项目，不弹注册确认窗。
 - 输入变化产生新分类代数时：取消上一代进行中的远程请求（`AbortController`），立即发布新一代的同步阶段快照，上一代的异步结果即使晚到也丢弃。
 - 挂载跟踪：Environment 行组件在 `useEffect` 中调用 `controller.attach()`，清理函数调用 `controller.detach()`；控制器维护 `mountedCount`。自动注册确认窗只在 `mountedCount > 0`、`phase === 'ready'`、工作区快照就绪且无错误时弹出或推进队列；面板隐藏使 `mountedCount` 回到 0 时不弹新窗，已经显示在页面上的对话框不因面板隐藏而关闭。面板重新显示时 `attach()` 立即检查尚未提示的未注册 git 项目并补弹。
 - 在注册确认窗触发判断中只使用 `phase === 'ready'`、工作区门禁允许且会话已挂载的结果。
 
 ### 5.5 降级规则
 
-- `remote.directoryPicker` 不存在，或其 `list` 调用返回 `directory-picker/unavailable`：进入 `degraded`；已注册工作区仍正常匹配，其余路径归入“其他外部路径”，不弹注册确认窗。该降级对整个会话控制器生效，不再重试目录列表。
+- `remote.directoryPicker` 不存在，或其 `list` 调用返回 `directory-picker/unavailable`：进入 `degraded`；已注册工作区仍正常匹配，其余路径内部归入“其他外部路径”但不显示，不弹注册确认窗。该降级对整个会话控制器生效，不再重试目录列表。
 - `remote.directoryPicker` 的 `list` 返回 `directory-picker/unreadable`：路径级失败，继续向上查找父目录。
 - `remote.workspaceFiles` 不存在：跳过 `.git` 文件检测，只检测 `.git` 目录。
 - `remote.workspace` 不存在：仍显示未注册 git 项目行，但不自动弹注册确认窗，行内也不显示“注册为工作区”按钮。
@@ -223,12 +229,14 @@ Client 入口返回 `{ inject, apply }`：
 注册到 `conversation.session.panel.environment.row`，id 为 `cross-project-access.external`，order 为 5（内置项目行 order 0 之后，exec-host 行 order 10 之前），locale 命名空间为本插件。
 
 - 一个 slot entry 内渲染多个宿主样式的行；每行带 `data-session-panel-row`，内部使用 `data-row-part="body" | "icon" | "lines" | "content" | "detail" | "trailing"` 结构，沿用面板的行样式和空态隐藏逻辑。
-- 没有外部条目且 `remoteSkipped` 为 `false` 时不渲染任何行。
+- 没有项目条目、没有被屏蔽项目、且 `remoteSkipped` 与 `truncated` 都为 `false` 时不渲染任何行。
 - 每个条目渲染一行：
   - 已注册工作区：显示工作区标题、缩写路径（`ctx.remote.$host.home` 可用时把 home 缩写为 `~`，否则显示完整路径）、访问标签“只读”或“读写”。
   - 未注册 git 项目：显示目录名、缩写路径、访问标签、“未注册”标记；当 `remote.workspace` 和 `shell.overlay` 可用时显示“注册为工作区”文本按钮，点击重新打开确认窗。
-  - 其他外部路径：一行“其他外部路径” + 数量；显示前三个缩写路径；`title` 属性列出全部完整路径。
+  - 项目行在屏蔽可用时还显示“屏蔽”文本按钮；屏蔽写入 Host 配置后该行消失，并阻止对应项目的注册确认窗。
+  - 非项目路径不渲染任何行。
   - 每行的 `title`/悬停说明包含“按工具调用参数统计的尝试访问”。
+- 存在被屏蔽项目且 `shell.overlay` 可用时，末尾显示一行弱化的“已屏蔽 N 项”，带“管理”文本按钮；`configForms` 不可用或不可写时按钮隐藏或禁用。点击后打开屏蔽管理对话框，列出被屏蔽项目并逐项提供“取消屏蔽”。
 - 当条目总数使放不下的行数至少为 2（即总数至少为 7）时，只显示前 5 个，并使用 `conversation.session.panel.fold` Component Factory 渲染折叠控件（`renderFactorySlot('conversation.session.panel.fold', { expanded, label, name, onToggle })`）；放不下的行数少于 2 时全部显示。折叠状态保存在该会话控制器/组件本地 store 中，面板隐藏后重新显示时保留。
 - `truncated === true` 时在末尾显示“还有更多路径未列出”。
 - `remoteSkipped === true` 时显示一行弱化的提示：“未跟踪远端执行主机上的访问”。
@@ -237,7 +245,7 @@ Client 入口返回 `{ inject, apply }`：
 ### 6.2 自动注册确认窗
 
 - 通过 `shell.overlay` 注册一个全局模态组件（与现有插件一致的做法），由 client 侧共享的对话框 store 驱动；同一时刻最多一个对话框，多个未注册 git 项目排队。`shell.overlay` 不存在时禁用所有弹窗与行内注册按钮。
-- 触发条件：当前会话控制器发布 `phase === 'ready'`、`mountedCount > 0`，工作区快照 `phase === 'ready'` 且 `state !== 'error'`，存在未注册的 git 项目，该 git 根当前不在已注册工作区列表中，该组合 `(sessionId, gitRoot)` 未记录在浏览器的提示记录中，且 `remote.workspace` 可用。满足时自动打开确认窗。
+- 触发条件：当前会话控制器发布 `phase === 'ready'`、`mountedCount > 0`，工作区快照 `phase === 'ready'` 且 `state !== 'error'`，存在未注册的 git 项目，该 git 根当前不在已注册工作区列表中、也不在 Host 屏蔽列表中，该组合 `(sessionId, gitRoot)` 未记录在浏览器的提示记录中，且 `remote.workspace` 可用。满足时自动打开确认窗。
 - 提示记录存于 `localStorage`，键为 `dsh.crossProjectAccess.prompted.v1`，值为 `sessionId + '\0' + gitRoot` 的字符串数组，最多保留 200 条，超出时丢弃最旧记录（按写入顺序的 FIFO）。用户点击取消/关闭或注册成功时写入；注册失败时不写入，以便重试。
 - 对话框内容：
   - 标题：“注册为工作区？”
@@ -256,6 +264,16 @@ Client 入口返回 `{ inject, apply }`：
 - 插件卡片文案在 `locale/zh.json`、`locale/en.json` 中提供 `meta.title` 和 `meta.description`。
 - 不把动态路径拼进本地化字符串后再翻译；路径作为参数传入。
 
+### 6.4 项目屏蔽
+
+- Host 配置字段 `suppressed: string[]` 保存规范化后的项目根目录路径，默认 `[]`，最多保留 200 条（超出时丢弃最旧记录，按写入顺序 FIFO）。
+- Client 通过 `ctx.configForms.get('cross-project-access')` 订阅配置快照并写回该字段；写入失败时在管理对话框内显示本地化错误，不假装成功。
+- 配置状态为 `loading` 时暂不弹出注册确认窗，并禁止屏蔽操作；状态不可用或不可写时，屏蔽控件隐藏或禁用，普通显示功能不受影响。
+- 匹配规则：按项目根目录路径比较（`pathKey`，Windows 大小写不敏感）；已注册工作区和未注册 git 项目都适用。取消屏蔽后条目重新出现；若该项目从未记录过提示，未注册 git 项目会再次参与自动确认窗流程。
+- 被屏蔽项目的注册确认窗不得显示：已排队或正在显示（非忙碌）的对话框会被移除或重新排队并按屏蔽规则跳过，且不写入“已提示”记录。正在提交注册（busy）的对话框保持现状，直到注册操作结束。
+- 管理对话框通过 `shell.overlay` 注册，支持列表、逐项取消屏蔽、Escape/遮罩关闭（非忙碌时）、焦点进入与恢复，以及写入中的禁用状态。
+- `configForms` 服务或 `shell.overlay` 不可用时，屏蔽按钮与管理入口隐藏或禁用；屏蔽过滤仍依据已加载的 Host 配置生效。
+
 ## 7. 错误处理
 
 - Host：
@@ -266,11 +284,12 @@ Client 入口返回 `{ inject, apply }`：
   - 必需服务 `slots`、`locale`、`sessions`、`workspaces`、`remote` 任一缺失：Client 插件不激活（Cordis `inject` 控制）。
   - 工作区快照未就绪或处于错误：按 5.4 门禁处理，不基于不完整列表分类或弹窗。
   - `remote.directoryPicker` 缺失或返回 `directory-picker/unavailable`：按 5.5 降级。
+  - Host 配置表单不可用、不可写或写入失败：屏蔽控件隐藏/禁用，管理对话框内显示错误；不影响项目显示与注册提示。
   - 路径级目录列表失败：不中断其他路径的分类。
   - `remote.workspaceFiles` 失败：不影响 `.git` 目录检测。
   - 注册失败：留在对话框内，不关闭、不写提示记录，不清空其他外部项目。
   - 异步分类期间输入变化或卸载：取消进行中的请求，丢弃过期代数结果，不发布陈旧快照。
-  - 插件卸载：释放 sessions/workspaces 订阅，取消远程请求，清空控制器、缓存和对话框队列。
+  - 插件卸载：释放 sessions/workspaces 订阅和配置表单订阅，取消远程请求，清空控制器、缓存、屏蔽状态和对话框队列。
 
 ## 8. 已知限制
 
@@ -280,11 +299,12 @@ Client 入口返回 `{ inject, apply }`：
 4. **不计继承前缀**：fork/迁移会话的继承事件（`seq < inheritedEventCount`）全部忽略，只统计 fork 之后的访问。
 5. **远端 execution host 不跟踪**：出现过 `workspace-root/change` 带 `host` 选择时，该段期间的访问被跳过，UI 显示弱化提示；只看到本地记录的访问。
 6. **路径为词法规范化**：projection 用 `node:path` 做词法规范化，不解析符号链接；已注册工作区的最终匹配依赖客户端路径比较和目录列表返回的路径。
-7. **git 根发现依赖 Host 目录列表能力**：原生目录选择器或其他不提供 `directoryPicker/list` 的后端会退化为不识别未注册 git 项目（全部归入其他外部路径，且不弹注册窗）。
+7. **git 根发现依赖 Host 目录列表能力**：原生目录选择器或其他不提供 `directoryPicker/list` 的后端会退化为不识别未注册 git 项目（未匹配路径隐藏，且不弹注册窗）。
 8. **只读访问不受限制**：插件只展示事实；读跨项目文件不会因此被阻止或要求审批。
 9. **自动弹窗依赖 Session panel 挂载**：面板不可见时不弹窗，面板显示时补弹。
-10. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示。
+10. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示；屏蔽列表则保存在 Host 设置中，跨浏览器共享。
 11. **分类开销**：每次影响输入的投影或工作区变化都会重新列出候选目录，首版不做跨代数缓存。
+12. **屏蔽依赖 Host 配置表单**：未组合设置插件或配置表单不可用时，用户无法通过界面屏蔽项目；屏蔽只隐藏展示和注册提示，不改变权限或工具行为。
 
 ## 9. 测试计划
 
@@ -341,7 +361,8 @@ Client 入口返回 `{ inject, apply }`：
   - `remote.workspace` 缺失时不弹窗且无注册按钮；`shell.overlay` 槽位缺失时同样禁用弹窗与注册按钮；
   - 并发上限 4；输入变化取消旧请求并丢弃旧代数结果；
   - 会话切换使用独立控制器且缓存隔离；插件卸载时取消请求、取消订阅、清理对话框和缓存；
-  - 界面状态：`remoteSkipped` 与 `truncated` 行；条目总数 6 时不折叠（放不下的行数为 1，少于 2），7 条时折叠为前 5 条加“还有 2 个”控件；其他外部路径的数量与 `title` 完整路径；`connection/reset` 后 home 到达使 `~` 缩写更新；尝试访问说明出现在悬停文本中。
+  - 界面状态：`remoteSkipped` 与 `truncated` 行；条目总数 6 时不折叠（放不下的行数为 1，少于 2），7 条时折叠为前 5 条加“还有 2 个”控件；`connection/reset` 后 home 到达使 `~` 缩写更新；尝试访问说明出现在悬停文本中。
+  - 非项目路径不显示任何行；Host 配置表单加载中暂不弹窗；屏蔽项目后行与确认窗消失，排队/当前（非忙碌）对话框被跳过且不写提示记录；取消屏蔽后条目恢复；管理对话框列出、逐项取消屏蔽、写入失败显示错误、Escape/遮罩关闭；配置表单缺失时屏蔽控件隐藏且项目显示照常。
 
 ### 9.4 包级检查
 

@@ -4,17 +4,25 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const NS = 'crossProjectAccess'
+    const SETTINGS_NAMESPACE = 'cross-project-access'
     const STORAGE_KEY = 'dsh.crossProjectAccess.prompted.v1'
     const MAX_PROMPTS = 200
+    const MAX_SUPPRESSED = 200
     const MAX_DEPTH = 64
 
     const zh = {
       'access.read': '只读',
       'access.write': '读写',
       'attempt.tip': '按工具调用参数统计的尝试访问',
-      'other.label': '其他外部路径（{count}）',
       'git.unregistered': '未注册',
       'action.register': '注册为工作区',
+      'action.suppress': '屏蔽',
+      'action.manage': '管理',
+      'action.unsuppress': '取消屏蔽',
+      'suppressed.label': '已屏蔽 {count} 项',
+      'suppressed.title': '已屏蔽的项目',
+      'suppressed.description': '这些项目不再显示在 Environment 中，也不会弹出注册确认窗。',
+      'suppressed.empty': '暂无已屏蔽项目。',
       'note.remoteSkipped': '未跟踪远端执行主机上的访问',
       'note.truncated': '还有更多路径未列出',
       'fold.more': '还有 {count} 个',
@@ -25,18 +33,26 @@ window.__ModuleLoader__.load({
       'dialog.cancel': '取消',
       'dialog.confirm': '注册为工作区',
       'dialog.busy': '正在注册…',
+      'dialog.close': '关闭',
       'error.registerFailed': '无法注册工作区。',
       'error.invalidPath': '该目录不能作为工作区。',
       'error.unavailable': '当前无法注册工作区。',
+      'error.suppressFailed': '无法保存屏蔽设置。',
     }
 
     const en = {
       'access.read': 'Read',
       'access.write': 'Read-write',
       'attempt.tip': 'Attempted access from tool call arguments',
-      'other.label': 'Other external paths ({count})',
       'git.unregistered': 'Unregistered',
       'action.register': 'Register as workspace',
+      'action.suppress': 'Hide',
+      'action.manage': 'Manage',
+      'action.unsuppress': 'Show again',
+      'suppressed.label': '{count} hidden',
+      'suppressed.title': 'Hidden projects',
+      'suppressed.description': 'These projects are hidden from Environment and do not prompt for registration.',
+      'suppressed.empty': 'No hidden projects.',
       'note.remoteSkipped': 'Accesses on remote execution hosts are not tracked',
       'note.truncated': 'More paths are not listed',
       'fold.more': '{count} more',
@@ -47,9 +63,11 @@ window.__ModuleLoader__.load({
       'dialog.cancel': 'Cancel',
       'dialog.confirm': 'Register as workspace',
       'dialog.busy': 'Registering…',
+      'dialog.close': 'Close',
       'error.registerFailed': 'Could not register the workspace.',
       'error.invalidPath': 'This directory cannot be used as a workspace.',
       'error.unavailable': 'Workspace registration is currently unavailable.',
+      'error.suppressFailed': 'Could not save hidden project settings.',
     }
 
     const CSS = `
@@ -90,7 +108,26 @@ window.__ModuleLoader__.load({
   padding: 0 2px;
 }
 .dsh-cpa-action:hover { text-decoration: underline; }
+.dsh-cpa-action:disabled { cursor: not-allowed; opacity: 0.4; text-decoration: none; }
 .dsh-cpa-note { color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+.dsh-cpa-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+}
+.dsh-cpa-list-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dsh-cpa-suppressed-path {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+}
 .dsh-cpa-root {
   pointer-events: auto;
   position: fixed;
@@ -536,6 +573,180 @@ window.__ModuleLoader__.load({
       writePrompted(storage, next)
     }
 
+    function normalizeSuppressed(value) {
+      if (!Array.isArray(value)) return []
+      const seen = new Set()
+      const entries = []
+      for (const item of value) {
+        if (typeof item !== 'string' || item.trim() === '') continue
+        const normalized = normalizeAbsolute(item)
+        const key = pathKey(normalized)
+        if (seen.has(key)) continue
+        seen.add(key)
+        entries.push(normalized)
+      }
+      return entries.slice(-MAX_SUPPRESSED)
+    }
+
+    function createSuppressionManager(options = {}) {
+      const { form = null } = options
+      const initial = form && typeof form.getSnapshot === 'function' ? form.getSnapshot() : undefined
+      const store = createStore({
+        available: form !== null && initial !== undefined && initial.status !== 'unavailable',
+        status: form !== null && initial !== undefined ? initial.status : 'unavailable',
+        writable: form !== null && initial !== undefined && initial.writable === true,
+        overlayAvailable: options.overlayAvailable === true,
+        entries: form !== null && initial !== undefined
+          ? normalizeSuppressed(initial.value && typeof initial.value === 'object' ? initial.value.suppressed : undefined)
+          : [],
+        manageOpen: false,
+        busy: false,
+        error: null,
+      })
+      let disposed = false
+      let writeTail = Promise.resolve(true)
+
+      function sync() {
+        if (disposed || form === null || typeof form.getSnapshot !== 'function') return
+        const snapshot = form.getSnapshot()
+        const status = snapshot && typeof snapshot.status === 'string' ? snapshot.status : 'unavailable'
+        const current = store.get()
+        const entries = status === 'ready' && snapshot.value && typeof snapshot.value === 'object'
+          ? normalizeSuppressed(snapshot.value.suppressed)
+          : []
+        store.set({
+          ...current,
+          available: status !== 'unavailable',
+          status,
+          writable: snapshot.writable === true,
+          entries,
+        })
+      }
+
+      let unsubscribe = () => {}
+      if (form !== null && typeof form.subscribe === 'function') {
+        unsubscribe = form.subscribe(sync)
+      }
+
+      function canEdit() {
+        const state = store.get()
+        return form !== null && state.available === true && state.status === 'ready'
+          && state.writable === true && state.busy !== true
+      }
+
+      function isSuppressed(root) {
+        if (typeof root !== 'string' || root === '') return false
+        const key = pathKey(root)
+        return store.get().entries.some((entry) => pathKey(entry) === key)
+      }
+
+      function blocksPrompt(root) {
+        if (form === null) return false
+        const state = store.get()
+        if (state.status === 'loading') return true
+        return state.status === 'ready' && isSuppressed(root)
+      }
+
+      function updateEntries(mutator) {
+        if (form === null || typeof form.set !== 'function') return Promise.resolve(false)
+        const run = writeTail.then(async () => {
+          if (disposed) return false
+          const snapshot = form.getSnapshot()
+          if (!snapshot || snapshot.status !== 'ready' || snapshot.writable !== true) {
+            store.set({ ...store.get(), error: 'error.suppressFailed' })
+            return false
+          }
+          const current = normalizeSuppressed(
+            snapshot.value && typeof snapshot.value === 'object' ? snapshot.value.suppressed : undefined,
+          )
+          const next = normalizeSuppressed(mutator(current))
+          if (next.length === current.length && next.every((entry, index) => entry === current[index])) {
+            if (store.get().error !== null) store.set({ ...store.get(), error: null })
+            return true
+          }
+          store.set({ ...store.get(), busy: true, error: null })
+          let ok = false
+          try {
+            ok = (await form.set('suppressed', next)) === true
+          } catch {
+            ok = false
+          }
+          if (!disposed) {
+            sync()
+            const latest = store.get()
+            store.set({
+              ...latest,
+              busy: false,
+              error: ok ? null : 'error.suppressFailed',
+              manageOpen: !ok && latest.overlayAvailable && latest.available && latest.status === 'ready'
+                ? true
+                : latest.manageOpen,
+            })
+          }
+          return ok
+        })
+        const settled = run.catch(() => false)
+        writeTail = settled
+        return settled
+      }
+
+      function suppress(root) {
+        if (typeof root !== 'string' || root.trim() === '') return Promise.resolve(false)
+        const normalized = normalizeAbsolute(root)
+        return updateEntries((entries) => {
+          const key = pathKey(normalized)
+          if (entries.some((entry) => pathKey(entry) === key)) return entries
+          return entries.concat(normalized)
+        })
+      }
+
+      function unsuppress(root) {
+        if (typeof root !== 'string') return Promise.resolve(false)
+        const key = pathKey(root)
+        return updateEntries((entries) => entries.filter((entry) => pathKey(entry) !== key))
+      }
+
+      function setOverlayAvailable(value) {
+        if (disposed) return
+        const next = value === true
+        if (store.get().overlayAvailable === next) return
+        store.set({ ...store.get(), overlayAvailable: next })
+      }
+
+      function openManage() {
+        if (disposed) return
+        const state = store.get()
+        if (!state.overlayAvailable || state.available !== true || state.status !== 'ready' || state.busy) return
+        store.set({ ...state, manageOpen: true, error: null })
+      }
+
+      function closeManage() {
+        if (disposed) return
+        const state = store.get()
+        if (state.busy) return
+        store.set({ ...state, manageOpen: false })
+      }
+
+      function dispose() {
+        if (disposed) return
+        disposed = true
+        unsubscribe()
+      }
+
+      return {
+        store,
+        suppress,
+        unsuppress,
+        isSuppressed,
+        blocksPrompt,
+        canEdit,
+        setOverlayAvailable,
+        openManage,
+        closeManage,
+        dispose,
+      }
+    }
+
     function createPromptManager(options) {
       const {
         storage = null,
@@ -685,7 +896,7 @@ window.__ModuleLoader__.load({
         const current = snapshot.current
         if (current !== null) {
           if (current.busy) return
-          if (!canPrompt() || !isSessionOpen(current.sessionId)) {
+          if (isRegisteredRoot(current.root) || !canPrompt() || !isSessionOpen(current.sessionId)) {
             requeueCurrent(snapshot)
             advance()
             return
@@ -766,7 +977,8 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function createSessionController(ctx, sessionId, promptManager) {
+    function createSessionController(ctx, sessionId, promptManager, options = {}) {
+      const { isSuppressed, getSuppressed } = options
       const store = createStore({
         phase: 'idle',
         registered: [],
@@ -792,6 +1004,28 @@ window.__ModuleLoader__.load({
       let lastReadySnapshot = null
       let expanded = false
       const cleanups = []
+
+      function suppressedRoot(root) {
+        if (typeof isSuppressed !== 'function') return false
+        try {
+          return isSuppressed(root) === true
+        } catch {
+          return false
+        }
+      }
+
+      function suppressedSignature() {
+        if (typeof getSuppressed !== 'function') return []
+        try {
+          const list = getSuppressed()
+          if (!Array.isArray(list)) return []
+          return Array.from(new Set(
+            list.filter((entry) => typeof entry === 'string').map((entry) => pathKey(entry)),
+          )).sort()
+        } catch {
+          return []
+        }
+      }
 
       function currentHome() {
         const home = ctx.remote && ctx.remote.$host ? ctx.remote.$host.home : undefined
@@ -883,10 +1117,11 @@ window.__ModuleLoader__.load({
           items,
           currentWorkspace ? currentWorkspace.workspaceId : undefined,
         )
+        const registered = split.registered.filter((entry) => !suppressedRoot(entry.root))
         promptAllowed = true
         publish({
           phase: 'classifying',
-          registered: split.registered,
+          registered,
           git: [],
           other: [],
           truncated: view.truncated === true,
@@ -897,7 +1132,7 @@ window.__ModuleLoader__.load({
         if (pickerUnavailable || !picker || typeof picker.list !== 'function') {
           finish(generationAtStart, {
             phase: 'degraded',
-            registered: split.registered,
+            registered,
             git: [],
             other: dedupePaths(split.pending),
             truncated: view.truncated === true,
@@ -940,10 +1175,13 @@ window.__ModuleLoader__.load({
         }).then((result) => {
           if (disposed || generationAtStart !== generation) return
           activeAbort = null
+          const git = result.degraded
+            ? []
+            : result.git.filter((entry) => !suppressedRoot(entry.root))
           finish(generationAtStart, {
             phase: result.degraded ? 'degraded' : 'ready',
-            registered: split.registered,
-            git: result.degraded ? [] : result.git,
+            registered,
+            git,
             other: result.other,
             truncated: view.truncated === true,
             remoteSkipped: view.remoteSkipped === true,
@@ -955,7 +1193,7 @@ window.__ModuleLoader__.load({
           activeAbort = null
           finish(generationAtStart, {
             phase: 'ready',
-            registered: split.registered,
+            registered,
             git: [],
             other: dedupePaths(split.pending),
             truncated: view.truncated === true,
@@ -1073,6 +1311,7 @@ window.__ModuleLoader__.load({
               path: workspace.path,
               sessions: workspace.sessionIds,
             })),
+            suppressed: suppressedSignature(),
           })
         } catch {
           key = null
@@ -1197,17 +1436,6 @@ window.__ModuleLoader__.load({
           access: item.access,
         })
       }
-      const other = Array.isArray(snapshot.other) ? snapshot.other : []
-      if (other.length > 0) {
-        rows.push({
-          kind: 'other',
-          key: 'other',
-          title: t('other.label', { count: other.length }),
-          detail: other.slice(0, 3).map((item) => abbreviatePath(item, home)).join(', '),
-          fullPaths: other.slice(),
-          access: null,
-        })
-      }
       return rows
     }
 
@@ -1237,15 +1465,21 @@ window.__ModuleLoader__.load({
     }
 
     function renderRow(row, options) {
-      const { t, canRegister, openRegister } = options
+      const { t, canRegister, openRegister, suppress, suppressDisabled } = options
       const tipLines = [t('attempt.tip')]
-      if (Array.isArray(row.fullPaths)) tipLines.push(...row.fullPaths)
-      else if (typeof row.rawPath === 'string') tipLines.push(row.rawPath)
+      if (typeof row.rawPath === 'string') tipLines.push(row.rawPath)
       const title = tipLines.join('\n')
       const trailing = []
-      if (row.kind !== 'other') {
-        trailing.push(h('span', { key: 'access', className: 'dsh-cpa-access' },
-          row.access === 'write' ? t('access.write') : t('access.read')))
+      trailing.push(h('span', { key: 'access', className: 'dsh-cpa-access' },
+        row.access === 'write' ? t('access.write') : t('access.read')))
+      if (typeof suppress === 'function') {
+        trailing.push(h('button', {
+          key: 'suppress',
+          type: 'button',
+          className: 'dsh-cpa-action',
+          disabled: suppressDisabled === true,
+          onClick: () => suppress(row.rawPath),
+        }, t('action.suppress')))
       }
       if (row.kind === 'git' && canRegister) {
         trailing.push(h('button', {
@@ -1271,20 +1505,52 @@ window.__ModuleLoader__.load({
     }
 
     function EnvironmentRow(props) {
-      const { useCross, attach, detach, setExpanded, openRegister, t, renderFactorySlot } = props
+      const {
+        useCross,
+        attach,
+        detach,
+        setExpanded,
+        openRegister,
+        t,
+        renderFactorySlot,
+        useSuppression,
+        suppress: suppressProject,
+        openSuppressManager,
+      } = props
       const snapshot = useCross((value) => value)
+      const suppression = typeof useSuppression === 'function'
+        ? useSuppression((value) => value)
+        : null
       React.useEffect(() => {
         attach()
         return () => detach()
       }, [])
       if (snapshot.phase === 'idle' || snapshot.phase === 'unavailable') return null
       const rows = buildRows(snapshot, t, snapshot.home)
-      if (rows.length === 0 && !snapshot.remoteSkipped && !snapshot.truncated) return null
+      const suppressedEntries = suppression !== null
+        && suppression.overlayAvailable === true
+        && Array.isArray(suppression.entries)
+        ? suppression.entries
+        : []
+      const hasSuppressed = suppressedEntries.length > 0
+      if (rows.length === 0 && !snapshot.remoteSkipped && !snapshot.truncated && !hasSuppressed) return null
       const fold = rows.length >= 7
       const visible = fold && !snapshot.expanded ? rows.slice(0, 5) : rows
+      const canSuppress = suppression !== null
+        && suppression.available === true
+        && suppression.status === 'ready'
+        && suppression.writable === true
+        && suppression.overlayAvailable === true
+        && typeof suppressProject === 'function'
       const children = [h('style', { key: 'style' }, CSS)]
       for (const row of visible) {
-        children.push(renderRow(row, { t, canRegister: snapshot.canRegister, openRegister }))
+        children.push(renderRow(row, {
+          t,
+          canRegister: snapshot.canRegister,
+          openRegister,
+          suppress: canSuppress ? suppressProject : undefined,
+          suppressDisabled: suppression !== null && suppression.busy === true,
+        }))
       }
       if (fold) {
         const label = snapshot.expanded ? t('fold.less') : t('fold.more', { count: rows.length - 5 })
@@ -1297,6 +1563,26 @@ window.__ModuleLoader__.load({
       }
       if (snapshot.truncated) children.push(renderNote('truncated', t('note.truncated')))
       if (snapshot.remoteSkipped) children.push(renderNote('remote-skipped', t('note.remoteSkipped')))
+      if (hasSuppressed) {
+        const canManage = suppression !== null
+          && suppression.available === true
+          && suppression.status === 'ready'
+          && suppression.busy !== true
+          && typeof openSuppressManager === 'function'
+        children.push(h('div', { key: 'suppressed', 'data-session-panel-row': '' },
+          h('span', { key: 'body', 'data-row-part': 'body' },
+            h('span', { key: 'content', 'data-row-part': 'content' },
+              h('span', { className: 'dsh-cpa-note' },
+                t('suppressed.label', { count: suppressedEntries.length })))),
+          canManage
+            ? h('span', { key: 'trailing', 'data-row-part': 'trailing', className: 'dsh-cpa-trailing' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-cpa-action',
+                onClick: () => openSuppressManager(),
+              }, t('action.manage')))
+            : null))
+      }
       return h(React.Fragment, null, ...children)
     }
 
@@ -1392,6 +1678,107 @@ window.__ModuleLoader__.load({
               }, current.busy === true ? t('dialog.busy') : t('dialog.confirm'))))))
     }
 
+    function SuppressionOverlay(props) {
+      const { manager, t } = props
+      const state = useStore(manager.store)
+      const open = state.manageOpen === true
+      const busy = state.busy === true
+      const dialogRef = React.useRef(null)
+      const previousFocus = React.useRef(null)
+      React.useEffect(() => {
+        if (!open) return
+        const doc = typeof document !== 'undefined' ? document : undefined
+        previousFocus.current = doc ? doc.activeElement : null
+        if (dialogRef.current && typeof dialogRef.current.focus === 'function') dialogRef.current.focus()
+        return () => {
+          const previous = previousFocus.current
+          if (previous && previous.isConnected !== false && typeof previous.focus === 'function') previous.focus()
+        }
+      }, [open])
+      React.useEffect(() => {
+        if (!open || typeof document === 'undefined') return
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!busy) manager.closeManage()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const root = dialogRef.current
+          if (root === null || typeof root.querySelectorAll !== 'function') return
+          const focusable = Array.from(
+            root.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])'),
+          )
+          if (focusable.length === 0) {
+            event.preventDefault()
+            if (typeof root.focus === 'function') root.focus()
+            return
+          }
+          const first = focusable[0]
+          const last = focusable[focusable.length - 1]
+          const active = document.activeElement
+          if (event.shiftKey && (active === first || active === root)) {
+            event.preventDefault()
+            if (typeof last.focus === 'function') last.focus()
+          } else if (!event.shiftKey && active === last) {
+            event.preventDefault()
+            if (typeof first.focus === 'function') first.focus()
+          }
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => document.removeEventListener('keydown', onKeyDown, true)
+      }, [open, busy, manager])
+      if (!open) return null
+      const entries = Array.isArray(state.entries) ? state.entries : []
+      const editable = state.available === true
+        && state.status === 'ready'
+        && state.writable === true
+        && !busy
+      return h(React.Fragment, null,
+        h('style', { key: 'style' }, CSS),
+        h('div', {
+          key: 'overlay',
+          className: 'dsh-cpa-root',
+          onMouseDown: (event) => {
+            if (event.target === event.currentTarget && !busy) manager.closeManage()
+          },
+        },
+          h('div', { key: 'mask', className: 'dsh-cpa-mask', 'aria-hidden': 'true' }),
+          h('div', {
+            key: 'dialog',
+            className: 'dsh-cpa-dialog',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-labelledby': 'dsh-cpa-suppressed-title',
+            'aria-describedby': 'dsh-cpa-suppressed-desc',
+            'aria-busy': busy,
+            tabIndex: -1,
+            ref: dialogRef,
+          },
+            h('h2', { id: 'dsh-cpa-suppressed-title', className: 'dsh-cpa-title' }, t('suppressed.title')),
+            h('p', { id: 'dsh-cpa-suppressed-desc', className: 'dsh-cpa-desc' }, t('suppressed.description')),
+            state.error ? h('p', { className: 'dsh-cpa-error', role: 'alert' }, t(state.error)) : null,
+            entries.length === 0
+              ? h('p', { className: 'dsh-cpa-desc' }, t('suppressed.empty'))
+              : h('ul', { className: 'dsh-cpa-list' }, entries.map((entry) =>
+                h('li', { key: entry, className: 'dsh-cpa-list-item' },
+                  h('span', { className: 'dsh-cpa-suppressed-path' }, entry),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-cpa-action',
+                    disabled: !editable,
+                    onClick: () => { void manager.unsuppress(entry) },
+                  }, t('action.unsuppress'))))),
+            h('div', { className: 'dsh-cpa-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-cpa-btn',
+                disabled: busy,
+                onClick: () => manager.closeManage(),
+              }, t('dialog.close'))))))
+    }
+
     function isWorkspaceRootRegistered(ctx, root) {
       const state = ctx.workspaces && ctx.workspaces.list ? ctx.workspaces.list.getSnapshot() : undefined
       const items = state && Array.isArray(state.items) ? state.items : []
@@ -1415,11 +1802,14 @@ window.__ModuleLoader__.load({
       readPrompted,
       writePrompted,
       rememberPrompt,
+      normalizeSuppressed,
+      createSuppressionManager,
       createPromptManager,
       createSessionController,
       buildRows,
       EnvironmentRow,
       RegistrationOverlay,
+      SuppressionOverlay,
     }
 
     return {
@@ -1430,21 +1820,44 @@ window.__ModuleLoader__.load({
         let overlayAvailable = false
         const controllers = new Map()
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'cross-project-access.locale')
+        const configForms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
+        let suppressionForm = null
+        if (configForms && typeof configForms.get === 'function') {
+          try {
+            suppressionForm = configForms.get(SETTINGS_NAMESPACE)
+          } catch {
+            suppressionForm = null
+          }
+        }
+        const suppression = createSuppressionManager({ form: suppressionForm })
         const promptManager = createPromptManager({
           storage,
           t,
           getRemote: () => (typeof ctx.get === 'function' ? ctx.get('remote.workspace') : undefined),
           isOverlayAvailable: () => overlayAvailable,
-          isRegistered: (root) => isWorkspaceRootRegistered(ctx, root),
+          isRegistered: (root) => isWorkspaceRootRegistered(ctx, root) || suppression.blocksPrompt(root),
           isSessionMounted: (sessionId) => {
             const controller = controllers.get(sessionId)
             return controller !== undefined && controller.canShowPrompt() === true
           },
         })
+        ctx.effect(() => {
+          const off = suppression.store.subscribe(() => {
+            for (const controller of controllers.values()) controller.evaluate()
+            if (typeof promptManager.resume === 'function') promptManager.resume()
+          })
+          return () => {
+            off()
+            suppression.dispose()
+          }
+        }, 'cross-project-access.suppression')
         const controllerOf = (sessionId) => {
           let controller = controllers.get(sessionId)
           if (controller === undefined) {
-            controller = createSessionController(ctx, sessionId, promptManager)
+            controller = createSessionController(ctx, sessionId, promptManager, {
+              isSuppressed: (root) => suppression.isSuppressed(root),
+              getSuppressed: () => suppression.store.get().entries,
+            })
             controllers.set(sessionId, controller)
           }
           return controller
@@ -1455,7 +1868,7 @@ window.__ModuleLoader__.load({
           promptManager.dispose()
         }, 'cross-project-access.controllers')
         ctx.slots.inject('shell.overlay', () => {
-          const dispose = ctx.slots.register({
+          const disposeDialog = ctx.slots.register({
             name: 'shell.overlay',
             id: 'cross-project-access.dialog',
             locale: NS,
@@ -1465,14 +1878,23 @@ window.__ModuleLoader__.load({
               cancel: promptManager.cancel,
             }),
           }, RegistrationOverlay)
+          const disposeSuppressed = ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'cross-project-access.suppressed',
+            locale: NS,
+            inject: () => ({ manager: suppression }),
+          }, SuppressionOverlay)
           overlayAvailable = true
+          suppression.setOverlayAvailable(true)
           for (const controller of controllers.values()) controller.evaluate()
           if (typeof promptManager.resume === 'function') promptManager.resume()
           return () => {
             overlayAvailable = false
             if (typeof promptManager.suspend === 'function') promptManager.suspend()
+            suppression.setOverlayAvailable(false)
             for (const controller of controllers.values()) controller.evaluate()
-            if (typeof dispose === 'function') dispose()
+            if (typeof disposeDialog === 'function') disposeDialog()
+            if (typeof disposeSuppressed === 'function') disposeSuppressed()
           }
         })
         ctx.slots.inject('conversation.session.panel.environment.row', () => ctx.slots.register({
@@ -1480,7 +1902,13 @@ window.__ModuleLoader__.load({
           id: 'cross-project-access.external',
           order: 5,
           locale: NS,
-          inject: (sessionId) => controllerOf(sessionId).face(),
+          inject: (sessionId) => ({
+            ...controllerOf(sessionId).face(),
+            useSuppression: (selector) => useStore(suppression.store, selector),
+            suppress: (root) => suppression.suppress(root),
+            unsuppress: (root) => suppression.unsuppress(root),
+            openSuppressManager: () => suppression.openManage(),
+          }),
         }, EnvironmentRow))
       },
       __testing,

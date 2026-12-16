@@ -6,7 +6,7 @@ const root = new URL('../', import.meta.url)
 const readText = (name) => readFile(new URL(name, root), 'utf8')
 const readJson = async (name) => JSON.parse(await readText(name))
 
-test('package manifest declares the bundle, client entry, and zod dependency', async () => {
+test('package manifest declares the bundle, client entry, and schema dependencies', async () => {
   const pkg = await readJson('package.json')
   assert.equal(pkg.name, '@eomecon/dsh-cross-project-access')
   assert.equal(pkg.type, 'module')
@@ -15,6 +15,7 @@ test('package manifest declares the bundle, client entry, and zod dependency', a
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json')
   assert.equal(pkg.exports['./icon'], './icon.svg')
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.2')
+  assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], '3.20.0')
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
@@ -25,6 +26,7 @@ test('package manifest declares the bundle, client entry, and zod dependency', a
     '@deepseek-ai/dsh-api-workspace-files',
     '@deepseek-ai/dsh-client-ui-layout',
     '@deepseek-ai/dsh-client-ui-session-panel',
+    '@deepseek-ai/dsh-client-ui-settings',
   ]) {
     assert.ok(pkg.dsh.client.inject.includes(name), `missing client inject ${name}`)
   }

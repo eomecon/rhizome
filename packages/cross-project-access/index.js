@@ -6,10 +6,16 @@
  * live in the Client half.
  */
 import path from 'node:path'
+import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 
 export const name = 'cross-project-access'
 export const inject = ['sessionProjections']
+
+/** Host-shared preferences projected through the standard config form. */
+export const Config = Schema.object({
+  suppressed: Schema.array(Schema.string()).default([]).volatile(),
+})
 
 const MAX_PATHS = 100
 const PATCH_PATH = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm
@@ -203,6 +209,11 @@ const stateSchema = z.object({
  * registration fail plugin activation instead of leaving a half-active plugin.
  */
 export async function apply(ctx) {
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['settings'], (scope) => {
+      scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber))
+    })
+  }
   await ctx.sessionProjections.register({
     key: 'crossProjectAccess',
     stateVersion: 1,

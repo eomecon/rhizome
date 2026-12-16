@@ -224,3 +224,9 @@ test('initState sanitizes non-integer and infinite inherited counts to zero', ()
   assert.equal(host.initState({ cwd: '/a/proj' }, 1.5, 'posix').inherited, 0)
   assert.equal(host.initState({ cwd: '/a/proj' }, Infinity, 'posix').inherited, 0)
 })
+
+test('Config exposes the Host-shared suppressed project roots', () => {
+  assert.deepEqual(host.Config({}).suppressed.get(), [])
+  assert.deepEqual(host.Config({ suppressed: ['/b/repo'] }).suppressed.get(), ['/b/repo'])
+  assert.throws(() => host.Config({ suppressed: [1] }))
+})

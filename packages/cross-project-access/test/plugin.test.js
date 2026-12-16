@@ -45,6 +45,44 @@ function memoryStorage() {
   }
 }
 
+function fakeConfigForm(initial = [], options = {}) {
+  let state = {
+    status: options.status ?? 'ready',
+    value: { suppressed: Array.isArray(initial) ? initial.slice() : [] },
+    base: undefined,
+    user: undefined,
+    revision: 1,
+    writable: options.writable !== false,
+  }
+  const listeners = new Set()
+  const calls = { set: [] }
+  return {
+    calls,
+    getSnapshot() { return state },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    async set(field, value) {
+      calls.set.push({ field, value })
+      if (options.rejectWrites === true) return false
+      if (options.throwWrites === true) throw new Error('settings write failed')
+      if (field !== 'suppressed') return false
+      state = {
+        ...state,
+        value: { ...(state.value || {}), suppressed: Array.isArray(value) ? value.slice() : value },
+        revision: state.revision + 1,
+      }
+      for (const listener of Array.from(listeners)) listener()
+      return true
+    },
+    setSnapshot(patch) {
+      state = { ...state, ...patch }
+      for (const listener of Array.from(listeners)) listener()
+    },
+  }
+}
+
 function t(key) {
   return key
 }
@@ -282,6 +320,99 @@ test('throwing capability callbacks disable prompting instead of throwing', asyn
   assert.equal(pm2.store.get().current.error, t('error.unavailable'))
 })
 
+test('suppression manager merges Host config, dedupes, unsuppresses, and normalizes entries', async () => {
+  const form = fakeConfigForm(['/b/repo'])
+  const manager = T.createSuppressionManager({ form })
+  assert.equal(manager.isSuppressed('/b/repo'), true)
+  assert.equal(manager.isSuppressed('/b/other'), false)
+  assert.deepEqual(manager.store.get().entries, ['/b/repo'])
+  assert.equal(manager.canEdit(), true)
+
+  assert.equal(await manager.suppress('/c/new'), true)
+  assert.deepEqual(form.getSnapshot().value.suppressed, ['/b/repo', '/c/new'])
+  assert.equal(manager.isSuppressed('/c/new'), true)
+  const writes = form.calls.set.length
+  assert.equal(await manager.suppress('/c/new'), true)
+  assert.equal(form.calls.set.length, writes, 'duplicate suppression does not write again')
+
+  assert.equal(await manager.unsuppress('/b/repo'), true)
+  assert.deepEqual(form.getSnapshot().value.suppressed, ['/c/new'])
+  assert.equal(manager.isSuppressed('/b/repo'), false)
+
+  const capped = T.normalizeSuppressed(
+    Array.from({ length: 205 }, (_, index) => '/p' + index).concat(['/p204', 42, '']),
+  )
+  assert.equal(capped.length, 200)
+  assert.equal(capped[0], '/p5')
+  assert.equal(capped[199], '/p204')
+  manager.dispose()
+})
+
+test('suppression manager blocks prompts while loading and surfaces write failures', async () => {
+  const loadingForm = fakeConfigForm([], { status: 'loading' })
+  const loading = T.createSuppressionManager({ form: loadingForm })
+  assert.equal(loading.blocksPrompt('/b/repo'), true)
+  assert.equal(loading.canEdit(), false)
+  loadingForm.setSnapshot({ status: 'ready', writable: true })
+  assert.equal(loading.blocksPrompt('/b/repo'), false)
+  assert.equal(loading.canEdit(), true)
+
+  const rejecting = fakeConfigForm([], { rejectWrites: true })
+  const failed = T.createSuppressionManager({ form: rejecting, overlayAvailable: true })
+  assert.equal(await failed.suppress('/b/repo'), false)
+  assert.equal(failed.store.get().error, 'error.suppressFailed')
+  assert.equal(failed.store.get().busy, false)
+  assert.equal(failed.store.get().manageOpen, true, 'a failed hide action opens the management dialog with its error')
+  assert.deepEqual(failed.store.get().entries, [])
+
+  const throwing = fakeConfigForm([], { throwWrites: true })
+  const thrown = T.createSuppressionManager({ form: throwing })
+  assert.equal(await thrown.suppress('/b/repo'), false)
+  assert.equal(thrown.store.get().error, 'error.suppressFailed')
+
+  const unavailable = T.createSuppressionManager({ form: null })
+  assert.equal(unavailable.store.get().available, false)
+  assert.equal(unavailable.blocksPrompt('/b/repo'), false)
+  assert.equal(await unavailable.suppress('/b/repo'), false)
+})
+
+test('prompt manager drops a current or queued prompt once its root becomes suppressed', () => {
+  const storage = memoryStorage()
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  let blocked = false
+  const pm = T.createPromptManager({
+    storage,
+    t,
+    getRemote: () => remote,
+    isOverlayAvailable: () => true,
+    isRegistered: (root) => blocked && root === '/b/repo',
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  pm.enqueue('s1', '/b/other', 'other')
+  assert.equal(pm.store.get().current.root, '/b/repo')
+  blocked = true
+  pm.resume()
+  assert.equal(pm.store.get().current.root, '/b/other')
+  assert.equal(pm.store.get().queue.length, 0)
+  assert.deepEqual(T.readPrompted(storage), [])
+
+  const soloStorage = memoryStorage()
+  let soloBlocked = false
+  const solo = T.createPromptManager({
+    storage: soloStorage,
+    t,
+    getRemote: () => remote,
+    isOverlayAvailable: () => true,
+    isRegistered: (root) => soloBlocked && root === '/b/repo',
+  })
+  solo.enqueue('s1', '/b/repo', 'repo')
+  soloBlocked = true
+  solo.resume()
+  assert.equal(solo.store.get().current, null)
+  assert.equal(solo.store.get().queue.length, 0)
+  assert.deepEqual(T.readPrompted(soloStorage), [])
+})
+
 function snapshotStore(initial) {
   let value = initial
   const listeners = new Set()
@@ -444,6 +575,50 @@ test('controller classifies registered, git, and other paths and prompts only wh
   assert.deepEqual(fixture.calls.openForce, [{ sessionId: 's1', root: '/b/repo', name: 'repo' }])
   controller.detach()
   controller.detach()
+  controller.dispose()
+})
+
+test('controller hides suppressed workspace and git projects from rows and prompts', async () => {
+  const workspaces = [
+    { workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] },
+    { workspaceId: 'w2', title: 'Lib', path: '/b/lib', sessionIds: [] },
+  ]
+  const picker = {
+    async list(candidate) {
+      if (candidate === '/b/repo/src/a.js' || candidate === '/b/repo2/src/b.js') {
+        return { ok: false, error: { code: 'directory-picker/unreadable' } }
+      }
+      if (candidate === '/b/repo' || candidate === '/b/repo2') {
+        return { ok: true, value: { path: candidate, entries: [{ name: '.git' }] } }
+      }
+      return { ok: true, value: { path: candidate, entries: [] } }
+    },
+  }
+  const view = {
+    root: '/a/proj',
+    accesses: [
+      { path: '/b/lib/x', access: 'read' },
+      { path: '/b/repo/src/a.js', access: 'read' },
+      { path: '/b/repo2/src/b.js', access: 'read' },
+      { path: '/c/solo', access: 'read' },
+    ],
+    truncated: false,
+    remoteSkipped: false,
+  }
+  const suppressed = new Set(['/b/lib', '/b/repo'])
+  const fixture = makeControllerFixture({ view, workspaces, picker })
+  const controller = T.createSessionController(fixture.ctx, 's1', fixture.prompts, {
+    isSuppressed: (root) => suppressed.has(root),
+    getSuppressed: () => Array.from(suppressed),
+  })
+  controller.attach()
+  controller.ensure()
+  await waitFor(() => controller.store.get().phase === 'ready')
+  const snapshot = controller.store.get()
+  assert.deepEqual(snapshot.registered, [])
+  assert.deepEqual(snapshot.git, [{ root: '/b/repo2', name: 'repo2', access: 'read' }])
+  assert.deepEqual(snapshot.other, ['/c/solo'])
+  assert.deepEqual(fixture.calls.enqueue, [{ sessionId: 's1', root: '/b/repo2', name: 'repo2' }])
   controller.dispose()
 })
 
@@ -920,6 +1095,7 @@ test('controller skips reclassification when inputs are unchanged', async () => 
 
 const tf = (key, params) => {
   if (key === 'other.label') return key + ':' + params.count
+  if (key === 'suppressed.label') return key + ':' + params.count
   if (key === 'fold.more') return key + ':' + params.count
   if (key === 'fold.name') return key + ':' + params.label
   if (key === 'dialog.description') return key + ':' + params.name + ':' + params.path
@@ -945,7 +1121,7 @@ function findNodes(node, predicate, out = []) {
 }
 
 function renderEnvironment(snapshot, overrides = {}) {
-  const calls = { fold: [], expanded: [], registered: [] }
+  const calls = { fold: [], expanded: [], registered: [], suppressed: [], manage: 0 }
   const props = {
     useCross: (selector) => (typeof selector === 'function' ? selector(snapshot) : snapshot),
     ensure() {},
@@ -953,6 +1129,8 @@ function renderEnvironment(snapshot, overrides = {}) {
     detach() {},
     setExpanded(value) { calls.expanded.push(value) },
     openRegister(root, name) { calls.registered.push({ root, name }) },
+    suppress(root) { calls.suppressed.push(root) },
+    openSuppressManager() { calls.manage += 1 },
     t: tf,
     renderFactorySlot(name, factoryProps) {
       calls.fold.push({ slot: name, props: factoryProps })
@@ -963,7 +1141,7 @@ function renderEnvironment(snapshot, overrides = {}) {
   return { element: T.EnvironmentRow(props), calls }
 }
 
-test('buildRows produces workspace, git, and other rows with abbreviated paths', () => {
+test('buildRows produces only workspace and git project rows with abbreviated paths', () => {
   const snapshot = {
     registered: [{ workspaceId: 'w', title: 'Lib', root: '/home/u/lib', access: 'read' }],
     git: [{ root: '/b/repo', name: 'repo', access: 'write' }],
@@ -978,12 +1156,9 @@ test('buildRows produces workspace, git, and other rows with abbreviated paths',
   assert.deepEqual(rows.map((row) => [row.kind, row.title]), [
     ['workspace', 'Lib'],
     ['git', 'repo'],
-    ['other', 'other.label:4'],
   ])
   assert.equal(rows[0].detail, '~/lib')
   assert.equal(rows[1].access, 'write')
-  assert.equal(rows[2].detail, '/c/x, /c/y, /c/z')
-  assert.deepEqual(rows[2].fullPaths, ['/c/x', '/c/y', '/c/z', '/c/q'])
 })
 
 test('EnvironmentRow renders nothing while idle or unavailable and when empty', () => {
@@ -994,6 +1169,11 @@ test('EnvironmentRow renders nothing while idle or unavailable and when empty', 
   assert.equal(renderEnvironment(base).element, null)
   assert.equal(renderEnvironment({ ...base, phase: 'unavailable' }).element, null)
   assert.equal(renderEnvironment({ ...base, phase: 'ready' }).element, null)
+  assert.equal(
+    renderEnvironment({ ...base, phase: 'ready', other: ['/c/x', '/c/y'] }).element,
+    null,
+    'non-project paths never render an other row',
+  )
 })
 
 function registeredEntries(count) {
@@ -1034,7 +1214,7 @@ test('EnvironmentRow folds at seven rows and leaves six rows unfolded', () => {
   assert.equal(expanded.calls.fold[0].props.expanded, true)
 })
 
-test('EnvironmentRow renders access labels, tooltip, register button, other paths, and notes', () => {
+test('EnvironmentRow renders access labels, tooltip, register button, and notes without other paths', () => {
   const snapshot = {
     phase: 'ready',
     registered: [{ workspaceId: 'w', title: 'Lib', root: '/home/u/lib', access: 'read' }],
@@ -1048,16 +1228,16 @@ test('EnvironmentRow renders access labels, tooltip, register button, other path
   }
   const { element, calls } = renderEnvironment(snapshot)
   const rows = findNodes(element, (node) => node.props && node.props['data-session-panel-row'] === '')
-  assert.equal(rows.length, 5)
-  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-name').length, 3)
+  assert.equal(rows.length, 4)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-name').length, 2)
   assert.match(textOf(element), /access\.read/)
   assert.match(textOf(element), /access\.write/)
-  assert.match(textOf(element), /other\.label:4/)
+  assert.doesNotMatch(textOf(element), /other\.label/)
   assert.match(textOf(element), /note\.truncated/)
   assert.match(textOf(element), /note\.remoteSkipped/)
   const titled = findNodes(element, (node) => node.props && typeof node.props.title === 'string')
   assert.ok(titled.some((node) => node.props.title === 'attempt.tip\n/home/u/lib'))
-  assert.ok(titled.some((node) => node.props.title === 'attempt.tip\n/c/x\n/c/y\n/c/z\n/c/q'))
+  assert.ok(titled.some((node) => node.props.title === 'attempt.tip\n/b/repo'))
   const registerButtons = findNodes(element, (node) => node.type === 'button' && textOf(node) === 'action.register')
   assert.equal(registerButtons.length, 1)
   registerButtons[0].props.onClick()
@@ -1066,6 +1246,136 @@ test('EnvironmentRow renders access labels, tooltip, register button, other path
   const hiddenButton = renderEnvironment({ ...snapshot, canRegister: false })
   const hiddenButtons = findNodes(hiddenButton.element, (node) => node.type === 'button' && textOf(node) === 'action.register')
   assert.equal(hiddenButtons.length, 0)
+})
+
+test('EnvironmentRow suppresses projects and manages the suppressed list', () => {
+  const snapshot = {
+    phase: 'ready',
+    registered: [{ workspaceId: 'w', title: 'Lib', root: '/home/u/lib', access: 'read' }],
+    git: [{ root: '/b/repo', name: 'repo', access: 'write' }],
+    other: [],
+    truncated: false,
+    remoteSkipped: false,
+    canRegister: true,
+    expanded: false,
+    home: '/home/u',
+  }
+  const suppression = {
+    available: true,
+    status: 'ready',
+    writable: true,
+    overlayAvailable: true,
+    entries: ['/b/old'],
+    busy: false,
+    error: null,
+  }
+  const { element, calls } = renderEnvironment(snapshot, {
+    useSuppression: (selector) => selector(suppression),
+  })
+  const suppressButtons = findNodes(
+    element,
+    (node) => node.type === 'button' && textOf(node) === 'action.suppress',
+  )
+  assert.equal(suppressButtons.length, 2)
+  suppressButtons[0].props.onClick()
+  suppressButtons[1].props.onClick()
+  assert.deepEqual(calls.suppressed, ['/home/u/lib', '/b/repo'])
+  assert.match(textOf(element), /suppressed\.label:1/)
+  const manageButton = findNodes(
+    element,
+    (node) => node.type === 'button' && textOf(node) === 'action.manage',
+  )[0]
+  assert.ok(manageButton)
+  manageButton.props.onClick()
+  assert.equal(calls.manage, 1)
+
+  const busy = renderEnvironment(snapshot, {
+    useSuppression: (selector) => selector({ ...suppression, busy: true }),
+  })
+  const busyButtons = findNodes(
+    busy.element,
+    (node) => node.type === 'button' && textOf(node) === 'action.suppress',
+  )
+  assert.ok(busyButtons.every((node) => node.props.disabled === true))
+
+  const hidden = renderEnvironment(snapshot, {
+    useSuppression: (selector) => selector({ ...suppression, overlayAvailable: false }),
+  })
+  assert.equal(
+    findNodes(hidden.element, (node) => node.type === 'button' && textOf(node) === 'action.suppress').length,
+    0,
+  )
+  assert.equal(
+    findNodes(hidden.element, (node) => node.type === 'button' && textOf(node) === 'action.manage').length,
+    0,
+  )
+
+  const unavailable = renderEnvironment(snapshot, {
+    useSuppression: (selector) => selector({ ...suppression, available: false }),
+  })
+  assert.equal(
+    findNodes(unavailable.element, (node) => node.type === 'button' && textOf(node) === 'action.suppress').length,
+    0,
+  )
+  assert.equal(
+    findNodes(unavailable.element, (node) => node.type === 'button' && textOf(node) === 'action.manage').length,
+    0,
+  )
+})
+
+test('SuppressionOverlay lists suppressed projects, unsuppresses them, and handles Escape', async () => {
+  const form = fakeConfigForm(['/b/repo', '/c/lib'])
+  const manager = T.createSuppressionManager({ form })
+  manager.setOverlayAvailable(true)
+  manager.openManage()
+  const element = T.SuppressionOverlay({ manager, t: tf })
+  const dialog = findNodes(element, (node) => node.props && node.props.role === 'dialog')[0]
+  assert.ok(dialog)
+  assert.match(textOf(element), /suppressed\.title/)
+  assert.match(textOf(element), /\/b\/repo/)
+  assert.match(textOf(element), /\/c\/lib/)
+  const unsuppressButtons = findNodes(
+    element,
+    (node) => node.type === 'button' && textOf(node) === 'action.unsuppress',
+  )
+  assert.equal(unsuppressButtons.length, 2)
+  unsuppressButtons[0].props.onClick()
+  await waitFor(() => manager.store.get().busy === false && manager.store.get().entries.length === 1)
+  assert.deepEqual(form.getSnapshot().value.suppressed, ['/c/lib'])
+  assert.doesNotMatch(textOf(T.SuppressionOverlay({ manager, t: tf })), /\/b\/repo/)
+
+  const rejecting = fakeConfigForm(['/b/repo'], { rejectWrites: true })
+  const failing = T.createSuppressionManager({ form: rejecting })
+  failing.setOverlayAvailable(true)
+  failing.openManage()
+  const failedElement = T.SuppressionOverlay({ manager: failing, t: tf })
+  const failedButton = findNodes(
+    failedElement,
+    (node) => node.type === 'button' && textOf(node) === 'action.unsuppress',
+  )[0]
+  failedButton.props.onClick()
+  await waitFor(() => failing.store.get().busy === false && failing.store.get().error !== null)
+  assert.match(textOf(T.SuppressionOverlay({ manager: failing, t: tf })), /error\.suppressFailed/)
+  assert.deepEqual(failing.store.get().entries, ['/b/repo'])
+
+  const effects = captureEffects()
+  const doc = installDocument()
+  try {
+    T.SuppressionOverlay({ manager, t: tf })
+    effects.stop()
+    const cleanups = effects.run()
+    const keydown = doc.listeners.find((entry) => entry.type === 'keydown')
+    assert.ok(keydown)
+    const event = keyEvent('Escape')
+    keydown.listener(event)
+    assert.equal(event.prevented, true)
+    assert.equal(event.stopped, true)
+    assert.equal(manager.store.get().manageOpen, false)
+    for (const cleanup of cleanups) cleanup()
+  } finally {
+    effects.stop()
+    doc.restore()
+  }
 })
 
 test('RegistrationOverlay renders the dialog and cancel records the prompt', () => {
@@ -1169,9 +1479,16 @@ function openOverlay(pm, overrides = {}) {
 
 test('EnvironmentRow subscribes before attach so missing directoryPicker still renders degraded rows', async () => {
   const fixture = makeControllerFixture({
+    workspaces: [
+      { workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] },
+      { workspaceId: 'w2', title: 'Lib', path: '/b/lib', sessionIds: [] },
+    ],
     view: {
       root: '/a/proj',
-      accesses: [{ path: '/b/x', access: 'read' }],
+      accesses: [
+        { path: '/b/lib/src/a.js', access: 'read' },
+        { path: '/b/x', access: 'read' },
+      ],
       truncated: false,
       remoteSkipped: false,
     },
@@ -1219,8 +1536,10 @@ test('EnvironmentRow subscribes before attach so missing directoryPicker still r
     }
     const rows = findNodes(rendered, (node) => node.props && node.props['data-session-panel-row'] === '')
     assert.equal(rows.length, 1)
-    assert.match(textOf(rendered), /other\.label:1/)
-    assert.match(textOf(rendered), /\/b\/x/)
+    assert.match(textOf(rendered), /Lib/)
+    assert.match(textOf(rendered), /\/b\/lib/)
+    assert.doesNotMatch(textOf(rendered), /other\.label/)
+    assert.doesNotMatch(textOf(rendered), /\/b\/x/)
   } finally {
     for (const cleanup of cleanups) cleanup()
     controller.dispose()
@@ -1462,6 +1781,8 @@ test('RegistrationOverlay skips focus restore when the previous focus is disconn
 function makeApplyContext(options = {}) {
   const {
     provideOverlay = true,
+    provideConfigForms = true,
+    suppressed = [],
     workspaces = [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }],
     view = {
       root: '/a/proj',
@@ -1476,6 +1797,8 @@ function makeApplyContext(options = {}) {
   const registrations = []
   const locales = []
   const effects = []
+  const form = options.configForm ?? fakeConfigForm(suppressed)
+  const configFormsCalls = []
   const sessionsList = snapshotStore({
     projectionsBySession: { s1: { state: 'ready', values: { crossProjectAccess: view } } },
   })
@@ -1485,6 +1808,14 @@ function makeApplyContext(options = {}) {
     'remote.workspace': {
       async create() { return { ok: true, value: { workspace: { workspaceId: 'w2' }, created: true } } },
     },
+  }
+  if (provideConfigForms) {
+    remotes.configForms = {
+      get(namespace) {
+        configFormsCalls.push(namespace)
+        return form
+      },
+    }
   }
   let overlayAvailable = false
   let overlayInject = null
@@ -1533,7 +1864,7 @@ function makeApplyContext(options = {}) {
     on() { return () => {} },
   }
   return {
-    ctx, registrations, locales, effects, sessionsList, workspacesList, remotes,
+    ctx, registrations, locales, effects, sessionsList, workspacesList, remotes, form, configFormsCalls,
     fireOverlayDispose() {
       const dispose = overlayDisposer
       overlayDisposer = undefined
@@ -1762,5 +2093,89 @@ test('re-injecting the overlay re-evaluates controllers and resumes the queued p
     assert.deepEqual(T.readPrompted(storage), [])
   } finally {
     cleanup()
+  }
+})
+
+test('apply wires Host suppression through configForms, rows, prompts, and the manager overlay', async () => {
+  const previousStorage = globalThis.localStorage
+  globalThis.localStorage = memoryStorage()
+  const picker = {
+    async list(candidate) {
+      if (candidate === '/b/repo/src/a.js' || candidate === '/b/repo2/src/b.js') {
+        return { ok: false, error: { code: 'directory-picker/unreadable' } }
+      }
+      if (candidate === '/b/repo' || candidate === '/b/repo2') {
+        return { ok: true, value: { path: candidate, entries: [{ name: '.git' }] } }
+      }
+      return { ok: true, value: { path: candidate, entries: [] } }
+    },
+  }
+  const fixture = makeApplyContext({
+    picker,
+    configForm: fakeConfigForm([]),
+    view: {
+      root: '/a/proj',
+      accesses: [
+        { path: '/b/repo/src/a.js', access: 'read' },
+        { path: '/b/repo2/src/b.js', access: 'read' },
+      ],
+      truncated: false,
+      remoteSkipped: false,
+    },
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    assert.deepEqual(fixture.configFormsCalls, ['cross-project-access'])
+    const rowDef = fixture.registrations.find((entry) =>
+      entry.definition.name === 'conversation.session.panel.environment.row').definition
+    const dialogDef = fixture.registrations.find((entry) =>
+      entry.definition.id === 'cross-project-access.dialog').definition
+    const managerDef = fixture.registrations.find((entry) =>
+      entry.definition.id === 'cross-project-access.suppressed').definition
+    assert.ok(managerDef)
+    assert.equal(managerDef.name, 'shell.overlay')
+    const row = rowDef.inject('s1')
+    const dialogState = () => dialogDef.inject().dialog.get()
+    row.attach()
+    await waitFor(() => dialogState().current !== null)
+    assert.equal(dialogState().current.root, '/b/repo')
+    assert.deepEqual(row.useCross((value) => value).git.map((entry) => entry.root), ['/b/repo', '/b/repo2'])
+    assert.equal(row.useSuppression((value) => value).available, true)
+    assert.equal(row.useSuppression((value) => value).overlayAvailable, true)
+
+    assert.equal(await row.suppress('/b/repo'), true)
+    await waitFor(() => row.useSuppression((value) => value).entries.includes('/b/repo'))
+    await waitFor(() => row.useCross((value) => value).git.every((entry) => entry.root !== '/b/repo'))
+    await waitFor(() => dialogState().current !== null && dialogState().current.root === '/b/repo2')
+    assert.deepEqual(fixture.form.getSnapshot().value.suppressed, ['/b/repo'])
+    assert.equal(dialogState().current.root, '/b/repo2')
+
+    const manager = managerDef.inject().manager
+    row.openSuppressManager()
+    assert.equal(manager.store.get().manageOpen, true)
+    assert.match(textOf(T.SuppressionOverlay({ manager, t: tf })), /\/b\/repo/)
+    assert.equal(await row.unsuppress('/b/repo'), true)
+    await waitFor(() => row.useSuppression((value) => value).entries.length === 0)
+    await waitFor(() => row.useCross((value) => value).git.some((entry) => entry.root === '/b/repo'))
+    assert.deepEqual(fixture.form.getSnapshot().value.suppressed, [])
+  } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+    if (previousStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previousStorage
+  }
+})
+
+test('apply hides suppression controls when configForms is unavailable', async () => {
+  const fixture = makeApplyContext({ provideConfigForms: false })
+  plugin.apply(fixture.ctx)
+  const rowDef = fixture.registrations.find((entry) =>
+    entry.definition.name === 'conversation.session.panel.environment.row').definition
+  const face = rowDef.inject('s1')
+  assert.equal(face.useSuppression((value) => value).available, false)
+  assert.equal(await face.suppress('/b/repo'), false)
+  for (const effect of fixture.effects) {
+    if (effect.cleanup) effect.cleanup()
   }
 })
