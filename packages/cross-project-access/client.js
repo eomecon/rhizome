@@ -694,10 +694,13 @@ window.__ModuleLoader__.load({
         return paths
       }
 
+      function canShowPrompt() {
+        return mountedCount > 0 && promptAllowed && store.get().phase === 'ready'
+      }
+
       function offerPrompts() {
-        if (disposed || mountedCount <= 0 || !promptAllowed) return
+        if (disposed || !canShowPrompt()) return
         const snapshot = store.get()
-        if (snapshot.phase !== 'ready') return
         if (!promptManager || typeof promptManager.enqueue !== 'function') return
         for (const entry of snapshot.git) promptManager.enqueue(sessionId, entry.root, entry.name)
         if (typeof promptManager.resume === 'function') promptManager.resume()
@@ -752,6 +755,7 @@ window.__ModuleLoader__.load({
             remoteSkipped: view.remoteSkipped === true,
             canRegister: canRegisterNow(),
           })
+          activeAbort = null
           return
         }
         const files = typeof ctx.get === 'function' ? ctx.get('remote.workspaceFiles') : undefined
@@ -965,6 +969,7 @@ window.__ModuleLoader__.load({
 
       function openRegister(root, name) {
         if (disposed) return
+        if (!canShowPrompt()) return
         if (promptManager && typeof promptManager.openForce === 'function') {
           promptManager.openForce(sessionId, root, name)
         }
@@ -996,6 +1001,7 @@ window.__ModuleLoader__.load({
           setExpanded,
           openRegister,
           isMounted,
+          canShowPrompt,
         }
       }
 
@@ -1003,7 +1009,19 @@ window.__ModuleLoader__.load({
         return mountedCount > 0
       }
 
-      return { store, ensure, attach, detach, setExpanded, openRegister, dispose, evaluate, face, isMounted }
+      return {
+        store,
+        ensure,
+        attach,
+        detach,
+        setExpanded,
+        openRegister,
+        dispose,
+        evaluate,
+        face,
+        isMounted,
+        canShowPrompt,
+      }
     }
 
     const __testing = {

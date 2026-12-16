@@ -292,6 +292,7 @@ function snapshotStore(initial) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
+    listenerCount() { return listeners.size },
   }
 }
 
@@ -311,7 +312,7 @@ function makeControllerFixture(options = {}) {
     projectionsBySession: view === undefined ? {} : { s1: { state: projectionState, values: { crossProjectAccess: view } } },
   })
   const workspacesList = snapshotStore({ items: workspaces, state: wsState, phase: wsPhase })
-  const calls = { refresh: 0, enqueue: [], openForce: [] }
+  const calls = { refresh: 0, enqueue: [], openForce: [], resume: 0 }
   const offered = new Set()
   const prompts = {
     canPrompt: () => canPrompt,
@@ -323,6 +324,9 @@ function makeControllerFixture(options = {}) {
     },
     openForce(sessionId, root, name) {
       calls.openForce.push({ sessionId, root, name })
+    },
+    resume() {
+      calls.resume += 1
     },
   }
   const remotes = {}
@@ -432,6 +436,7 @@ test('controller classifies registered, git, and other paths and prompts only wh
   controller.attach()
   controller.attach()
   assert.deepEqual(fixture.calls.enqueue, [{ sessionId: 's1', root: '/b/repo', name: 'repo' }])
+  assert.equal(fixture.calls.resume, 2)
   controller.openRegister('/b/repo', 'repo')
   assert.deepEqual(fixture.calls.openForce, [{ sessionId: 's1', root: '/b/repo', name: 'repo' }])
   controller.detach()
@@ -491,9 +496,11 @@ test('controller reclassifies on workspace changes and discards stale generation
   controller.dispose()
 
   const releases = []
+  const delayedSignals = []
   const delayedPicker = {
-    async list(candidate) {
+    async list(candidate, signal) {
       if (candidate === '/b/delayed') {
+        delayedSignals.push(signal)
         return new Promise((resolve) => {
           releases.push(() => resolve({ ok: false, error: { code: 'directory-picker/unreadable' } }))
         })
@@ -513,6 +520,8 @@ test('controller reclassifies on workspace changes and discards stale generation
   })
   await waitFor(() => delayedController.store.get().phase === 'ready')
   assert.deepEqual(delayedController.store.get().other, ['/c/quick'])
+  assert.equal(delayedSignals.length > 0, true)
+  assert.equal(delayedSignals.every((signal) => signal.aborted), true)
   for (const release of releases) release()
   await new Promise((resolve) => setImmediate(resolve))
   await new Promise((resolve) => setImmediate(resolve))
@@ -563,6 +572,7 @@ test('controller requires mount state for prompt offers', async () => {
   assert.equal(fixture.calls.enqueue.length, 0)
   controller.attach()
   assert.equal(fixture.calls.enqueue.length, 1)
+  assert.equal(fixture.calls.resume, 1)
   controller.detach()
   fixture.setView({
     root: '/a/proj',
@@ -572,8 +582,10 @@ test('controller requires mount state for prompt offers', async () => {
   })
   await waitFor(() => controller.store.get().phase === 'ready' && controller.store.get().git.length === 2)
   assert.equal(fixture.calls.enqueue.length, 1)
+  assert.equal(fixture.calls.resume, 1)
   controller.attach()
   assert.equal(fixture.calls.enqueue.length, 2)
+  assert.equal(fixture.calls.resume, 2)
   controller.dispose()
 })
 
@@ -672,5 +684,233 @@ test('controller refreshes a loading projection once even with an existing value
   assert.equal(fixture.calls.refresh, 1)
   await waitFor(() => controller.store.get().phase === 'ready')
   assert.deepEqual(controller.store.get().other, ['/b/x'])
+  controller.dispose()
+})
+
+test('controller exposes mount state and prompt gate on controller and face', async () => {
+  const fixture = makeControllerFixture({
+    view: { root: '/a/proj', accesses: [{ path: '/b/x', access: 'read' }], truncated: false, remoteSkipped: false },
+    picker: okPicker,
+  })
+  const controller = T.createSessionController(fixture.ctx, 's1', fixture.prompts)
+  const face = controller.face()
+  for (const name of ['isMounted', 'canShowPrompt']) {
+    assert.equal(typeof controller[name], 'function', `missing controller.${name}`)
+    assert.equal(typeof face[name], 'function', `missing face.${name}`)
+  }
+  assert.equal(controller.isMounted(), false)
+  assert.equal(controller.canShowPrompt(), false)
+  assert.equal(face.isMounted(), false)
+  assert.equal(face.canShowPrompt(), false)
+  controller.ensure()
+  await waitFor(() => controller.store.get().phase === 'ready')
+  assert.equal(controller.isMounted(), false)
+  assert.equal(controller.canShowPrompt(), false)
+  controller.openRegister('/b/x', 'x')
+  assert.equal(fixture.calls.openForce.length, 0)
+  controller.attach()
+  assert.equal(controller.isMounted(), true)
+  assert.equal(controller.canShowPrompt(), true)
+  assert.equal(face.isMounted(), true)
+  assert.equal(face.canShowPrompt(), true)
+  controller.detach()
+  assert.equal(controller.isMounted(), false)
+  assert.equal(controller.canShowPrompt(), false)
+  controller.attach()
+  assert.equal(controller.isMounted(), true)
+  assert.equal(controller.canShowPrompt(), true)
+  fixture.workspacesList.set({
+    items: [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }],
+    state: 'error',
+    phase: 'ready',
+  })
+  assert.equal(controller.isMounted(), true)
+  assert.equal(controller.canShowPrompt(), false)
+  controller.openRegister('/b/x', 'x')
+  assert.equal(fixture.calls.openForce.length, 0)
+  fixture.workspacesList.set({
+    items: [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }],
+    state: 'idle',
+    phase: 'ready',
+  })
+  await waitFor(() => controller.canShowPrompt() === true)
+  controller.dispose()
+  assert.equal(controller.isMounted(), false)
+  assert.equal(controller.canShowPrompt(), false)
+  assert.equal(face.isMounted(), false)
+  assert.equal(face.canShowPrompt(), false)
+})
+
+test('real prompt manager re-checks the controller gate for queued prompts', async () => {
+  const picker = {
+    async list(candidate) {
+      if (candidate === '/b/repo/x' || candidate === '/b/repo2/y') {
+        return { ok: false, error: { code: 'directory-picker/unreadable' } }
+      }
+      if (candidate === '/b/repo' || candidate === '/b/repo2') {
+        return { ok: true, value: { path: candidate, entries: [{ name: '.git' }] } }
+      }
+      return { ok: true, value: { path: candidate, entries: [] } }
+    },
+  }
+  const fixture = makeControllerFixture({
+    view: {
+      root: '/a/proj',
+      accesses: [
+        { path: '/b/repo/x', access: 'read' },
+        { path: '/b/repo2/y', access: 'read' },
+      ],
+      truncated: false,
+      remoteSkipped: false,
+    },
+    picker,
+  })
+  const storage = memoryStorage()
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  let controller
+  const promptManager = T.createPromptManager({
+    storage,
+    t,
+    getRemote: () => remote,
+    isOverlayAvailable: () => true,
+    isRegistered: () => false,
+    isSessionMounted: () => controller.canShowPrompt(),
+  })
+  controller = T.createSessionController(fixture.ctx, 's1', promptManager)
+  controller.ensure()
+  await waitFor(() => controller.store.get().phase === 'ready')
+  const [first, second] = controller.store.get().git
+  assert.ok(first && second)
+  assert.equal(promptManager.store.get().current, null)
+  controller.attach()
+  assert.equal(promptManager.store.get().current.root, first.root)
+  assert.equal(promptManager.store.get().queue.length, 1)
+  assert.equal(promptManager.store.get().queue[0].root, second.root)
+
+  const items = [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }]
+  fixture.workspacesList.set({ items, state: 'error', phase: 'ready' })
+  assert.equal(controller.canShowPrompt(), false)
+  promptManager.cancel()
+  assert.equal(promptManager.store.get().current, null)
+  assert.equal(promptManager.store.get().queue.length, 1)
+  assert.equal(promptManager.store.get().queue[0].root, second.root)
+  assert.equal(promptManager.store.get().queue[0].sessionId, 's1')
+
+  fixture.workspacesList.set({ items, state: 'idle', phase: 'ready' })
+  await waitFor(() => promptManager.store.get().current !== null)
+  assert.equal(promptManager.store.get().current.root, second.root)
+  assert.equal(promptManager.store.get().queue.length, 0)
+  controller.dispose()
+  promptManager.dispose()
+})
+
+test('controller reports unavailable for error and migration-required projections', () => {
+  for (const state of ['error', 'migration-required']) {
+    const fixture = makeControllerFixture({
+      view: { root: '/a/proj', accesses: [{ path: '/b/x', access: 'read' }], truncated: false, remoteSkipped: false },
+      picker: okPicker,
+      projectionState: state,
+    })
+    const controller = T.createSessionController(fixture.ctx, 's1', fixture.prompts)
+    controller.ensure()
+    assert.equal(controller.store.get().phase, 'unavailable')
+    assert.equal(fixture.calls.refresh, 0)
+    controller.dispose()
+  }
+})
+
+test('controller becomes unavailable when projection refresh rejects', async () => {
+  const fixture = makeControllerFixture({ picker: okPicker })
+  let refreshCalls = 0
+  fixture.ctx.sessions.refreshProjections = async () => {
+    refreshCalls += 1
+    throw new Error('refresh failed')
+  }
+  const controller = T.createSessionController(fixture.ctx, 's1', fixture.prompts)
+  controller.ensure()
+  assert.equal(refreshCalls, 1)
+  assert.equal(controller.store.get().phase, 'idle')
+  await waitFor(() => controller.store.get().phase === 'unavailable')
+  assert.equal(refreshCalls, 1)
+  controller.dispose()
+})
+
+test('dispose aborts in-flight classification and releases subscriptions', async () => {
+  const signals = []
+  const releases = []
+  const picker = {
+    async list(candidate, signal) {
+      signals.push(signal)
+      return new Promise((resolve) => {
+        releases.push(() => resolve({ ok: false, error: { code: 'directory-picker/unreadable' } }))
+      })
+    },
+  }
+  const fixture = makeControllerFixture({
+    view: { root: '/a/proj', accesses: [{ path: '/b/delayed', access: 'read' }], truncated: false, remoteSkipped: false },
+    picker,
+  })
+  const controller = T.createSessionController(fixture.ctx, 's1', fixture.prompts)
+  controller.ensure()
+  await waitFor(() => controller.store.get().phase === 'classifying')
+  await waitFor(() => signals.length > 0)
+  assert.equal(fixture.sessionsList.listenerCount(), 1)
+  assert.equal(fixture.workspacesList.listenerCount(), 1)
+  const snapshotBefore = controller.store.get()
+  controller.dispose()
+  assert.equal(fixture.sessionsList.listenerCount(), 0)
+  assert.equal(fixture.workspacesList.listenerCount(), 0)
+  assert.equal(signals[0].aborted, true)
+  for (const release of releases) release()
+  await new Promise((resolve) => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(controller.store.get(), snapshotBefore)
+  fixture.setView({
+    root: '/a/proj', accesses: [{ path: '/c/new', access: 'read' }], truncated: false, remoteSkipped: false,
+  })
+  fixture.triggerReset()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(controller.store.get(), snapshotBefore)
+  assert.equal(signals.length, 1)
+  assert.equal(fixture.calls.enqueue.length, 0)
+  assert.equal(fixture.calls.refresh, 0)
+})
+
+test('controller skips reclassification when inputs are unchanged', async () => {
+  let pickerCalls = 0
+  const picker = {
+    async list(candidate) {
+      pickerCalls += 1
+      if (candidate === '/b/repo') return { ok: true, value: { path: candidate, entries: [{ name: '.git' }] } }
+      return { ok: false, error: { code: 'directory-picker/unreadable' } }
+    },
+  }
+  const view = {
+    root: '/a/proj', accesses: [{ path: '/b/repo/x', access: 'read' }], truncated: false, remoteSkipped: false,
+  }
+  const workspaces = [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }]
+  const fixture = makeControllerFixture({ view, workspaces, picker })
+  const controller = T.createSessionController(fixture.ctx, 's1', fixture.prompts)
+  controller.ensure()
+  await waitFor(() => controller.store.get().phase === 'ready')
+  const callsAfterReady = pickerCalls
+  assert.equal(callsAfterReady > 0, true)
+  fixture.sessionsList.set({
+    projectionsBySession: {
+      s1: {
+        state: 'ready',
+        values: { crossProjectAccess: { ...view, accesses: view.accesses.map((entry) => ({ ...entry })) } },
+      },
+    },
+  })
+  fixture.workspacesList.set({
+    items: workspaces.map((workspace) => ({ ...workspace, sessionIds: [...workspace.sessionIds] })),
+    state: 'idle',
+    phase: 'ready',
+  })
+  fixture.triggerReset()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(pickerCalls, callsAfterReady)
+  assert.equal(controller.store.get().phase, 'ready')
   controller.dispose()
 })
