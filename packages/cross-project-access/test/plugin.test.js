@@ -1934,6 +1934,12 @@ function makeApplyContext(options = {}) {
         ok: true, value: { path: dir, entries: [], truncated: false },
       })),
     }
+    remotes['remote.workspaceFiles'] = {
+      read: options.readFile ?? (async (sessionId, path, range) => ({
+        ok: true,
+        value: { offset: range.offset ?? 1, lines: 1, text: 'file content', eof: true },
+      })),
+    }
   }
   const sidebarRightTabs = {
     register(definition) {
@@ -2516,122 +2522,168 @@ test('project files manager discards stale roots and aborts in-flight listings o
   assert.equal(pendingSignal.aborted, true)
 })
 
-test('ProjectFilesBody renders the project selector and file tree actions', () => {
+test('project file viewer manager loads pages, switches tabs, and reports file failures', async () => {
+  const calls = []
+  const read = async (sessionId, path, offset) => {
+    calls.push({ sessionId, path, offset })
+    if (path === '/b/repo/bad.txt') return { ok: false, error: { code: 'workspace-file/not-text' } }
+    if (offset === 1) return { ok: true, value: { offset: 1, lines: 2, text: 'line1\nline2', eof: false } }
+    return { ok: true, value: { offset: 3, lines: 1, text: 'line3', eof: true } }
+  }
+  const manager = T.createProjectFileViewerManager({ read, t: tf })
+  try {
+    manager.reset('s1')
+    manager.openFile('s1', '/b/repo/a.txt', 'a.txt')
+    await waitFor(() => {
+      const file = manager.store.get().files['/b/repo/a.txt']
+      return file !== undefined && file.loading === false
+    })
+    let state = manager.store.get()
+    assert.deepEqual(state.tabs, ['/b/repo/a.txt'])
+    assert.equal(state.activePath, '/b/repo/a.txt')
+    assert.equal(state.files['/b/repo/a.txt'].text, 'line1\nline2')
+    assert.equal(state.files['/b/repo/a.txt'].eof, false)
+    assert.equal(state.files['/b/repo/a.txt'].lines, 2)
+
+    manager.loadMoreFile('/b/repo/a.txt')
+    await waitFor(() => {
+      const file = manager.store.get().files['/b/repo/a.txt']
+      return file.loading === false && file.eof === true
+    })
+    state = manager.store.get()
+    assert.equal(state.files['/b/repo/a.txt'].text, 'line1\nline2\nline3')
+    assert.equal(state.files['/b/repo/a.txt'].lines, 3)
+    assert.deepEqual(calls.slice(0, 2).map((call) => call.offset), [1, 3])
+
+    manager.openFile('s1', '/b/repo/bad.txt', 'bad.txt')
+    await waitFor(() => manager.store.get().files['/b/repo/bad.txt']?.error === 'files.errorNotText')
+    assert.equal(manager.store.get().activePath, '/b/repo/bad.txt')
+    assert.equal(manager.store.get().tabs.length, 2)
+    manager.setActiveFile('/b/repo/a.txt')
+    assert.equal(manager.store.get().activePath, '/b/repo/a.txt')
+    manager.setWrap(true)
+    assert.equal(manager.store.get().wrap, true)
+    manager.closeFile('/b/repo/a.txt')
+    assert.deepEqual(manager.store.get().tabs, ['/b/repo/bad.txt'])
+    assert.equal(manager.store.get().activePath, '/b/repo/bad.txt')
+    manager.closeFile('/b/repo/bad.txt')
+    assert.deepEqual(manager.store.get().tabs, [])
+    assert.equal(manager.store.get().activePath, null)
+    manager.reset('s1')
+    assert.deepEqual(manager.store.get().tabs, [])
+    assert.equal(manager.store.get().wrap, true)
+  } finally {
+    manager.dispose()
+  }
+})
+
+test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions', () => {
   const snapshot = {
     registered: [{ workspaceId: 'w', title: 'Lib', root: '/b/lib', access: 'read' }],
     git: [{ root: '/b/repo', name: 'repo', access: 'read' }],
     home: '/home/u',
   }
-  const tabKey = 's1\0tab1'
-  const filesState = {
-    tabs: {
-      [tabKey]: {
-        root: '/b/repo',
-        title: 'repo',
-        entries: [
-          { path: '/b/repo/src', name: 'src', kind: 'directory' },
-          { path: '/b/repo/a.txt', name: 'a.txt', kind: 'file' },
-        ],
-        expanded: [],
-        directories: { '/b/repo': {} },
-        error: null,
-        generation: 1,
-      },
-    },
+  const modalState = { open: true, sessionId: 's1', root: '/b/repo', title: 'repo' }
+  const treeState = {
+    root: '/b/repo',
+    title: 'repo',
+    entries: [
+      { path: '/b/repo/src', name: 'src', kind: 'directory' },
+      { path: '/b/repo/a.txt', name: 'a.txt', kind: 'file' },
+    ],
+    directories: { '/b/repo': {} },
+    expanded: [],
+    error: null,
   }
-  const calls = { open: [], toggle: [], refresh: [], openResource: [] }
-  const tab = {
-    id: 'tab1',
-    navigation: { params: { root: '/b/repo', name: 'repo' }, revision: 1 },
-    actions: {
-      openResource(address, options) {
-        calls.openResource.push({ address, options })
+  const viewerState = {
+    sessionId: 's1',
+    tabs: ['/b/repo/a.txt', '/b/repo/src/b.js'],
+    activePath: '/b/repo/a.txt',
+    files: {
+      '/b/repo/a.txt': {
+        path: '/b/repo/a.txt', name: 'a.txt', text: 'let a = 1\nconsole.log(a)',
+        lines: 2, loading: false, error: null, eof: true, nextOffset: 3,
+      },
+      '/b/repo/src/b.js': {
+        path: '/b/repo/src/b.js', name: 'b.js', text: 'export default 1',
+        lines: 1, loading: false, error: null, eof: true, nextOffset: 2,
       },
     },
+    wrap: false,
+  }
+  const calls = {
+    openProject: [], close: 0, refresh: 0, toggle: [], openFile: [], closeFile: [],
+    active: [], loadMore: [], reload: [], wrap: [], preview: [], tree: null,
   }
   const props = {
-    useTabInfo: () => ({ tab, panel: { id: 'pane1', isFloating: false } }),
-    useProjects: (selector) => selector(snapshot),
-    useFiles: (selector) => selector(filesState),
-    useFilesTransport: (selector) => selector({ status: 'ready' }),
-    tabKey: (tabId) => 's1\0' + tabId,
-    sessionId: 's1',
-    open: (...args) => calls.open.push(args),
+    state: modalState,
+    treeState,
+    viewerState,
+    transport: { status: 'ready' },
+    useProjects: (sessionId, selector) => selector(snapshot),
+    openProject: (sessionId, root, name) => calls.openProject.push({ sessionId, root, name }),
+    close: () => { calls.close += 1 },
+    refresh: () => { calls.refresh += 1 },
     toggleDirectory: (...args) => calls.toggle.push(args),
-    refresh: (tabId) => calls.refresh.push(tabId),
+    openFile: (...args) => calls.openFile.push(args),
+    closeFile: (...args) => calls.closeFile.push(args),
+    setActiveFile: (...args) => calls.active.push(args),
+    loadMoreFile: (...args) => calls.loadMore.push(args),
+    reloadFile: (...args) => calls.reload.push(args),
+    setWrap: (value) => calls.wrap.push(value),
+    openInPreview: (...args) => calls.preview.push(args),
+    canOpenPreview: () => true,
     t: tf,
     renderFactorySlot(name, input, options) {
       calls.tree = { name, input, options }
-      return null
+      return { type: 'tree', name, input }
     },
   }
-  const element = T.ProjectFilesBody(props)
-  const selects = findNodes(element, (node) => node.type === 'select')
-  assert.equal(selects.length, 1)
-  assert.equal(selects[0].props.value, '/b/repo')
-  const options = findNodes(selects[0], (node) => node.type === 'option')
-  assert.ok(options.some((option) => option.props.value === '/b/lib'))
-  assert.ok(options.some((option) => option.props.value === '/b/repo'))
-  selects[0].props.onChange({ target: { value: '/b/lib' } })
-  assert.deepEqual(calls.open, [['tab1', '/b/lib', 'Lib', 1]])
-
-  const refreshButton = findNodes(
-    element,
-    (node) => node.type === 'button' && node.props.title === 'files.refresh',
-  )[0]
-  assert.ok(refreshButton)
-  assert.equal(refreshButton.props['aria-label'], 'files.refresh')
-  assert.equal(textOf(refreshButton), '')
-  refreshButton.props.onClick()
-  assert.deepEqual(calls.refresh, ['tab1'])
+  const element = T.ProjectFilesModal(props)
+  const dialog = findNodes(element, (node) => node.type === 'div' && node.props.role === 'dialog')[0]
+  assert.ok(dialog)
+  assert.equal(dialog.props['aria-label'], 'files.title')
+  const select = findNodes(element, (node) => node.type === 'select')[0]
+  assert.equal(select.props.value, '/b/repo')
+  select.props.onChange({ target: { value: '/b/lib' } })
+  assert.deepEqual(calls.openProject, [{ sessionId: 's1', root: '/b/lib', name: 'Lib' }])
 
   assert.equal(calls.tree.name, 'sidebar.files.tree')
-  assert.equal(textOf(calls.tree.options.fallback), 'files.treeUnavailable')
   assert.equal(calls.tree.input.root, '/b/repo')
-  assert.deepEqual(calls.tree.input.entries.map((entry) => entry.path), [
-    '/b/repo/src',
-    '/b/repo/a.txt',
-  ])
+  assert.equal(calls.tree.input.current, '/b/repo/a.txt')
+  assert.ok(calls.tree.options.fallback)
+  assert.deepEqual(calls.tree.input.entries.map((entry) => entry.path), ['/b/repo/src', '/b/repo/a.txt'])
   calls.tree.input.onToggle({ path: '/b/repo/src', name: 'src' }, true)
-  assert.deepEqual(calls.toggle, [['tab1', '/b/repo/src', true]])
+  assert.deepEqual(calls.toggle, [['/b/repo/src', true]])
   calls.tree.input.onOpen({ path: '/b/repo/a.txt', name: 'a.txt' })
-  assert.deepEqual(calls.openResource, [{
-    address: 'dsh-resource://file/session/s1//b/repo/a.txt',
-    options: { paneId: 'pane1' },
-  }])
+  assert.deepEqual(calls.openFile, [['/b/repo/a.txt', 'a.txt']])
+
+  const tabMain = findNodes(element, (node) => node.type === 'button' && node.props.className === 'dsh-cpa-ide-tab-main')
+  assert.deepEqual(tabMain.map(textOf), ['a.txt', 'b.js'])
+  tabMain[1].props.onClick()
+  assert.deepEqual(calls.active, [['/b/repo/src/b.js']])
+  const closeTab = findNodes(element, (node) => node.type === 'button' && node.props.className === 'dsh-cpa-ide-tab-close')[0]
+  assert.equal(closeTab.props['aria-label'], 'files.closeTab: a.txt')
+  closeTab.props.onClick({ stopPropagation() {} })
+  assert.deepEqual(calls.closeFile, [['/b/repo/a.txt']])
+
+  const lines = findNodes(element, (node) => node.type === 'div' && node.props.className === 'dsh-cpa-ide-line')
+  assert.equal(lines.length, 2)
+  assert.deepEqual(
+    findNodes(element, (node) => node.type === 'span' && node.props.className === 'dsh-cpa-ide-ln').map(textOf),
+    ['1', '2'],
+  )
+  findNodes(element, (node) => node.type === 'button' && node.props.title === 'files.refresh')[0].props.onClick()
+  findNodes(element, (node) => node.type === 'button' && node.props.title === 'files.close')[0].props.onClick()
+  findNodes(element, (node) => node.type === 'button' && node.props.title === 'files.wrap')[0].props.onClick()
+  findNodes(element, (node) => node.type === 'button' && node.props.title === 'files.openPreview')[0].props.onClick()
+  assert.equal(calls.refresh, 1)
+  assert.equal(calls.close, 1)
+  assert.deepEqual(calls.wrap, [true])
+  assert.deepEqual(calls.preview, [['s1', '/b/repo/a.txt']])
 })
 
-test('FilesProjectSwitcher lists Environment projects and opens the project files tab', () => {
-  const snapshot = {
-    registered: [{ workspaceId: 'w', title: 'Lib', root: '/b/lib', access: 'read' }],
-    git: [{ root: '/b/repo', name: 'repo', access: 'read' }],
-    home: '/home/u',
-  }
-  const calls = []
-  const element = T.FilesProjectSwitcher({
-    absolutePath: '/b/repo',
-    useProjects: (selector) => selector(snapshot),
-    openProjectFiles: (root, name) => calls.push({ root, name }),
-    t: tf,
-  })
-  const select = findNodes(element, (node) => node.type === 'select')[0]
-  assert.ok(select)
-  assert.equal(select.props['aria-label'], 'files.switchProject')
-  const options = findNodes(select, (node) => node.type === 'option')
-  assert.equal(options.length, 3)
-  select.props.onChange({ target: { value: '/b/repo' } })
-  assert.deepEqual(calls, [{ root: '/b/repo', name: 'repo' }])
-
-  const empty = T.FilesProjectSwitcher({
-    absolutePath: '/b/repo',
-    useProjects: (selector) => selector({ registered: [], git: [], home: '/home/u' }),
-    openProjectFiles() {},
-    t: tf,
-  })
-  assert.equal(empty, null)
-})
-
-test('apply wires the project files remote, tab type, switcher slot, and Environment action', async () => {
+test('apply wires the project files remote, IDE modal, switcher slot, and Environment action', async () => {
   const fixture = makeApplyContext({
     provideSidebar: true,
     provideFilesRemote: true,
@@ -2639,9 +2691,15 @@ test('apply wires the project files remote, tab type, switcher slot, and Environ
       ok: true,
       value: {
         path: dir,
-        entries: dir === '/b/repo' ? [{ name: 'a.txt', type: 'file' }] : [],
+        entries: dir === '/b/repo'
+          ? [{ name: 'a.txt', type: 'file' }]
+          : dir === '/b/lib' ? [{ name: 'b.txt', type: 'file' }] : [],
         truncated: false,
       },
+    }),
+    readFile: async (sessionId, path, range) => ({
+      ok: true,
+      value: { offset: range.offset ?? 1, lines: 1, text: 'content:' + path, eof: true },
     }),
     workspaces: [
       { workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] },
@@ -2670,9 +2728,10 @@ test('apply wires the project files remote, tab type, switcher slot, and Environ
   })
   try {
     plugin.apply(fixture.ctx)
-    assert.equal(fixture.tabTypes.length, 1)
-    assert.equal(fixture.tabTypes[0].kind, T.FILES_KIND)
-    assert.equal(fixture.tabTypes[0].id, T.FILES_TAB_ID)
+    assert.equal(fixture.tabTypes.length, 0)
+    assert.equal(fixture.registrations.some((entry) =>
+      entry.definition.name === 'sidebar.right.pane.tab'
+      && entry.definition.key === '@eomecon/dsh-cross-project-access/files'), false)
     assert.equal(fixture.remoteContributions.length, 1)
     const descriptor = fixture.remoteContributions[0].descriptors[0]
     assert.equal(descriptor.namespace, 'crossProjectFiles')
@@ -2689,15 +2748,20 @@ test('apply wires the project files remote, tab type, switcher slot, and Environ
     assert.equal(descriptor.result.mode, 'strict')
     assert.equal(typeof descriptor.result.typeSymbol, 'string')
     assert.equal(typeof descriptor.result.create, 'function')
-    const bodyReg = fixture.registrations.find((entry) =>
-      entry.definition.name === 'sidebar.right.pane.tab' && entry.definition.key === T.FILES_TAB_ID)
+
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
     const actionReg = fixture.registrations.find((entry) =>
       entry.definition.name === 'sidebar.right.tab.files.actions')
-    assert.ok(bodyReg)
+    assert.ok(modalReg)
     assert.ok(actionReg)
-    const bodyFace = bodyReg.definition.inject('s1')
-    for (const name of ['useProjects', 'useFiles', 'useFilesTransport', 'tabKey', 'open', 'toggleDirectory', 'refresh']) {
-      assert.equal(typeof bodyFace[name], 'function', `missing body face.${name}`)
+    const modalFace = modalReg.definition.inject()
+    for (const name of [
+      'useModal', 'useTree', 'useViewer', 'useProjects', 'useFilesTransport', 'openProject',
+      'close', 'refresh', 'toggleDirectory', 'openFile', 'closeFile', 'setActiveFile',
+      'loadMoreFile', 'reloadFile', 'setWrap', 'openInPreview', 'canOpenPreview',
+    ]) {
+      assert.equal(typeof modalFace[name], 'function', `missing modal face.${name}`)
     }
     const actionFace = actionReg.definition.inject('s1')
     assert.equal(typeof actionFace.openProjectFiles, 'function')
@@ -2707,30 +2771,46 @@ test('apply wires the project files remote, tab type, switcher slot, and Environ
       entry.definition.name === 'conversation.session.panel.environment.row')
     const row = rowReg.definition.inject('s1')
     assert.equal(typeof row.useFilesFeature, 'function')
+    await waitFor(() => modalFace.useFilesTransport((value) => value).status === 'ready')
     assert.equal(row.openFiles('/b/repo', 'repo'), true)
-    assert.deepEqual(fixture.openedTabs, [{
-      kind: T.FILES_KIND,
-      options: { params: { root: '/b/repo', name: 'repo' } },
-    }])
-    actionFace.openProjectFiles('/b/lib', 'Lib')
-    assert.deepEqual(fixture.openedTabs[1], {
-      kind: T.FILES_KIND,
-      options: { params: { root: '/b/lib', name: 'Lib' } },
-    })
-
-    await waitFor(() => bodyFace.useFilesTransport((value) => value).status === 'ready')
-    bodyFace.open('tab1', '/b/repo', 'repo')
+    const modal = modalFace.useModal((value) => value)
+    assert.equal(modal.open, true)
+    assert.equal(modal.sessionId, 's1')
+    assert.equal(modal.root, '/b/repo')
     await waitFor(() => {
-      const state = bodyFace.useFiles((value) => value)
-      const tab = state.tabs[bodyFace.tabKey('tab1')]
-      return tab !== undefined && tab.root === '/b/repo'
-        && tab.directories['/b/repo'] !== undefined
-        && tab.directories['/b/repo'].loading !== true
+      const tree = modalFace.useTree('s1', (value) => value)
+      return tree.root === '/b/repo'
+        && tree.directories['/b/repo'] !== undefined
+        && tree.directories['/b/repo'].loading !== true
+        && tree.entries.length === 1
     })
     assert.deepEqual(
-      bodyFace.useFiles((value) => value).tabs[bodyFace.tabKey('tab1')].entries.map((entry) => entry.path),
+      modalFace.useTree('s1', (value) => value).entries.map((entry) => entry.path),
       ['/b/repo/a.txt'],
     )
+
+    modalFace.openFile('/b/repo/a.txt', 'a.txt')
+    await waitFor(() => {
+      const viewer = modalFace.useViewer('s1', (value) => value)
+      const file = viewer.files['/b/repo/a.txt']
+      return file !== undefined && file.loading === false
+    })
+    assert.equal(
+      modalFace.useViewer('s1', (value) => value).files['/b/repo/a.txt'].text,
+      'content:/b/repo/a.txt',
+    )
+
+    actionFace.openProjectFiles('/b/lib', 'Lib')
+    assert.equal(modalFace.useModal((value) => value).root, '/b/lib')
+    await waitFor(() => {
+      const tree = modalFace.useTree('s1', (value) => value)
+      return tree.root === '/b/lib' && tree.entries.some((entry) => entry.path === '/b/lib/b.txt')
+    })
+    assert.deepEqual(modalFace.useViewer('s1', (value) => value).tabs, [])
+
+    modalFace.close()
+    assert.equal(modalFace.useModal((value) => value).open, false)
+    assert.deepEqual(modalFace.useViewer('s1', (value) => value).tabs, [])
   } finally {
     for (const effect of fixture.effects) {
       if (effect.cleanup) effect.cleanup()
@@ -2739,45 +2819,43 @@ test('apply wires the project files remote, tab type, switcher slot, and Environ
   }
 })
 
-test('apply guards project file opening by mounted session and disposes the remote contribution', async () => {
-  const withoutSidebar = makeApplyContext({ provideFilesRemote: true })
+test('apply requires the overlay for project files and disposes the remote contribution', async () => {
+  const withoutOverlay = makeApplyContext({ provideOverlay: false, provideFilesRemote: true })
   try {
-    plugin.apply(withoutSidebar.ctx)
+    plugin.apply(withoutOverlay.ctx)
     await new Promise((resolve) => setImmediate(resolve))
-    const rowReg = withoutSidebar.registrations.find((entry) =>
+    const rowReg = withoutOverlay.registrations.find((entry) =>
       entry.definition.name === 'conversation.session.panel.environment.row')
     const row = rowReg.definition.inject('s1')
-    assert.equal(typeof row.useFilesFeature, 'function')
+    assert.equal(row.useFilesFeature((value) => value).available, false)
     assert.equal(row.openFiles('/b/repo', 'repo'), false)
   } finally {
-    for (const effect of withoutSidebar.effects) {
+    for (const effect of withoutOverlay.effects) {
       if (effect.cleanup) effect.cleanup()
     }
   }
-  assert.equal(withoutSidebar.remoteContributionsDisposed, 1)
+  assert.equal(withoutOverlay.remoteContributionsDisposed, 1)
 
-  const background = makeApplyContext({
-    provideSidebar: true,
-    provideFilesRemote: true,
-    mountedSession: 's2',
-  })
+  const noSidebar = makeApplyContext({ provideFilesRemote: true })
   try {
-    plugin.apply(background.ctx)
+    plugin.apply(noSidebar.ctx)
     await new Promise((resolve) => setImmediate(resolve))
-    const actionReg = background.registrations.find((entry) =>
-      entry.definition.name === 'sidebar.right.tab.files.actions')
-    const actionFace = actionReg.definition.inject('s1')
-    assert.equal(actionFace.openProjectFiles('/b/repo', 'repo'), false)
-    const rowReg = background.registrations.find((entry) =>
+    const modalReg = noSidebar.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
+    assert.ok(modalReg)
+    const modalFace = modalReg.definition.inject()
+    const rowReg = noSidebar.registrations.find((entry) =>
       entry.definition.name === 'conversation.session.panel.environment.row')
-    assert.equal(rowReg.definition.inject('s1').openFiles('/b/repo', 'repo'), false)
-    assert.deepEqual(background.openedTabs, [])
+    const row = rowReg.definition.inject('s1')
+    assert.equal(row.useFilesFeature((value) => value).available, true)
+    assert.equal(row.openFiles('/b/repo', 'repo'), true)
+    assert.equal(modalFace.useModal((value) => value).open, true)
   } finally {
-    for (const effect of background.effects) {
+    for (const effect of noSidebar.effects) {
       if (effect.cleanup) effect.cleanup()
     }
   }
-  assert.equal(background.remoteContributionsDisposed, 1)
+  assert.equal(noSidebar.remoteContributionsDisposed, 1)
 })
 
 test('apply binds configForms that appear after startup and filters hidden projects', async () => {

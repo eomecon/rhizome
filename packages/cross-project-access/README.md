@@ -61,27 +61,28 @@ wait while the Host config form is still loading; manually clicking
 
 ## Project files
 
-When the right Sidebar and files plugins are available, every project row also
-has a **View files** icon action. The header of the built-in Files page gains a
-**Switch project** selector for the same projects. Both open the right
-Sidebar's **Project files** page and switch its file tree to the chosen project
-root, without creating a Session or changing the Session's workspace, working
-directory, or permissions.
+Every project row has a **View files** icon action. The header of the built-in
+Files page gains a **Switch project** selector for the same projects. Both open
+a large IDE-style **Project files** dialog over the app, without creating a
+Session or changing the Session's workspace, working directory, or permissions.
 
-The project selector lists the Session's Environment projects: registered
-workspaces and unregistered Git roots. Hidden projects are omitted. File rows
-open through the normal preview tabs; directory rows expand with one-level
-listings, hidden dotfiles are shown dimmed, and the page has a manual
-**Refresh** action. Failures show localized messages in the tree. Switching
-projects from the page selector is in-memory for that tab; after a full page
-reload the tab returns to the project in its open parameters.
+The dialog has a project selector, root path, and refresh control in its
+header; a file tree on the left; and editor tabs with a line-numbered code view
+on the right. The project selector lists the Session's Environment projects:
+registered workspaces and unregistered Git roots; hidden projects are omitted.
+Clicking a file opens or activates its tab and reads paged UTF-8 text with line
+numbers, a wrap toggle, and a **Load more** control for long files. Binary or
+non-text files show a localized error with **Retry** and, when the right
+Sidebar is available, **Open in preview**. Switching projects clears the open
+file tabs and loads the new tree.
 
 The Host only lists the current workspace root, registered workspace roots, or
 Git roots that contain a path accessed by the Session, and rejects symlinked
 directories that resolve outside the root. Listing is read-only and bounded to
-1,000 entries per directory. The page requires the right Sidebar and files
-plugins; if the listing service or file tree is unavailable it shows an error
-instead of files.
+1,000 entries per directory. The dialog requires the shell overlay for its
+window and the files plugin for the file tree Factory; the right Sidebar is
+needed only for **Open in preview**. If the listing service or file tree is
+unavailable it shows a localized error instead of files.
 
 ## Limitations
 
@@ -102,4 +103,8 @@ instead of files.
 - Prompt records live in this browser's `localStorage`. Another browser or
   cleared storage prompts again, while hiding follows the Host settings.
 - Project files are read-only, do not watch the filesystem, and must be
-  refreshed manually; the tree has no search box and no show-hidden toggle.
+  refreshed manually. The code view is plain monospace text with line numbers,
+  not a syntax-highlighting editor; it has no editing or search, and file tabs
+  are kept only in memory while the dialog is open.
+- Hidden dotfiles are always shown dimmed; there is no show-hidden toggle, and
+  the explorer width is fixed.

@@ -2,7 +2,7 @@
   "name": "@eomecon/dsh-cross-project-access",
   "version": "0.2.0",
   "type": "module",
-  "description": "Show attempted external project access in the Session Environment panel, offer workspace registration for unregistered git roots, hide projects, and browse project files in the right Sidebar.",
+  "description": "Show attempted external project access in the Session Environment panel, offer workspace registration for unregistered git roots, hide projects, and browse project files in a large IDE-style dialog.",
   "license": "MIT",
   "keywords": [
     "dsh",

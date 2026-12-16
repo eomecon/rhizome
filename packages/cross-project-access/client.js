@@ -5,8 +5,6 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const NS = 'crossProjectAccess'
     const SETTINGS_NAMESPACE = 'cross-project-access'
-    const FILES_KIND = 'cross-project-files'
-    const FILES_TAB_ID = '@eomecon/dsh-cross-project-access/files'
     const STORAGE_KEY = 'dsh.crossProjectAccess.prompted.v1'
     const MAX_PROMPTS = 200
     const MAX_SUPPRESSED = 200
@@ -56,6 +54,18 @@ window.__ModuleLoader__.load({
       'files.errorUnavailable': '项目目录不可用或无法读取。',
       'files.errorNotDirectory': '目标不是目录。',
       'files.treeUnavailable': '文件树组件不可用。',
+      'files.close': '关闭',
+      'files.closeTab': '关闭文件',
+      'files.empty': '从左侧选择文件查看代码',
+      'files.wrap': '自动换行',
+      'files.loadMore': '加载更多',
+      'files.retry': '重试',
+      'files.openPreview': '在预览中打开',
+      'files.errorNotText': '此文件不是文本文件，无法在代码视图中显示。',
+      'files.errorNotRegular': '此路径不是普通文件。',
+      'files.errorFileNotFound': '文件不存在或已被移动。',
+      'files.errorFileTooLarge': '文件过大，无法在代码视图中显示。',
+      'files.errorFileUnavailable': '无法读取该文件。',
     }
 
     const en = {
@@ -102,6 +112,18 @@ window.__ModuleLoader__.load({
       'files.errorUnavailable': 'The project directory is unavailable or unreadable.',
       'files.errorNotDirectory': 'This path is not a directory.',
       'files.treeUnavailable': 'The file tree component is unavailable.',
+      'files.close': 'Close',
+      'files.closeTab': 'Close file',
+      'files.empty': 'Choose a file on the left to view its code',
+      'files.wrap': 'Wrap',
+      'files.loadMore': 'Load more',
+      'files.retry': 'Retry',
+      'files.openPreview': 'Open in preview',
+      'files.errorNotText': 'This file is not text and cannot be shown in the code view.',
+      'files.errorNotRegular': 'This path is not a regular file.',
+      'files.errorFileNotFound': 'The file is missing or has moved.',
+      'files.errorFileTooLarge': 'The file is too large to show in the code view.',
+      'files.errorFileUnavailable': 'This file could not be read.',
     }
 
     const CSS = `
@@ -164,22 +186,6 @@ window.__ModuleLoader__.load({
   font-family: var(--ds-font-family-code);
   font-size: 12px;
 }
-.dsh-cpa-files-page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  color: var(--dsw-alias-label-primary);
-  font-family: var(--ds-font-family-code);
-}
-.dsh-cpa-files-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  flex: none;
-  border-bottom: 1px solid var(--dsw-alias-border-l3);
-}
 .dsh-cpa-files-picker {
   display: inline-flex;
   align-items: center;
@@ -193,6 +199,7 @@ window.__ModuleLoader__.load({
   border-radius: 6px;
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code);
 }
 .dsh-cpa-files-picker:focus-within {
   border-color: var(--dsw-alias-state-business-primary);
@@ -229,14 +236,63 @@ window.__ModuleLoader__.load({
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 1px;
 }
-.dsh-cpa-files-refresh {
+.dsh-cpa-files-status {
+  margin: 0;
+  padding: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+.dsh-cpa-ide-root {
+  pointer-events: auto;
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, var(--dsh-frame-overlay-top, 16px)) 16px;
+}
+.dsh-cpa-ide-dialog {
+  box-sizing: border-box;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(1500px, 96vw);
+  height: min(940px, 92vh);
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-elevation-prominent);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+}
+.dsh-cpa-ide-dialog:focus { outline: none; }
+.dsh-cpa-ide-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+}
+.dsh-cpa-ide-rootpath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+.dsh-cpa-ide-iconbutton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
   width: 28px;
   height: 28px;
-  margin-left: auto;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -244,16 +300,30 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
 }
-.dsh-cpa-files-refresh:hover:not(:disabled) {
+.dsh-cpa-ide-iconbutton:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
-.dsh-cpa-files-refresh:focus-visible {
+.dsh-cpa-ide-iconbutton:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 1px;
 }
-.dsh-cpa-files-refresh:disabled { cursor: not-allowed; opacity: 0.4; }
-.dsh-cpa-files-body {
+.dsh-cpa-ide-iconbutton:disabled { cursor: not-allowed; opacity: 0.4; }
+.dsh-cpa-ide-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.dsh-cpa-ide-explorer {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 300px;
+  min-width: 240px;
+  min-height: 0;
+  border-right: 1px solid var(--dsw-alias-border-l3);
+}
+.dsh-cpa-ide-explorer-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -261,21 +331,185 @@ window.__ModuleLoader__.load({
   font-size: 13px;
   line-height: 20px;
 }
-.dsh-cpa-files-root {
+.dsh-cpa-ide-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.dsh-cpa-ide-tabs {
+  display: flex;
+  align-items: stretch;
   flex: none;
-  padding: 6px 12px;
+  height: 36px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+}
+.dsh-cpa-ide-tablist {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.dsh-cpa-ide-tab {
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+  max-width: 220px;
+  border-right: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-cpa-ide-tab-active {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  box-shadow: inset 0 -2px 0 var(--dsw-alias-state-business-primary);
+}
+.dsh-cpa-ide-tab-main {
+  min-width: 0;
+  padding: 0 8px 0 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.dsh-cpa-ide-tab-main:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+.dsh-cpa-ide-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  padding: 0 6px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+.dsh-cpa-ide-tab-close:hover { color: var(--dsw-alias-label-primary); }
+.dsh-cpa-ide-tabtools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0 6px;
+}
+.dsh-cpa-ide-tool {
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 6px;
+  white-space: nowrap;
+}
+.dsh-cpa-ide-tool:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-cpa-ide-tool-active { color: var(--dsw-alias-state-business-primary); }
+.dsh-cpa-ide-filebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 30px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--dsw-alias-border-l3);
   color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 11px;
+}
+.dsh-cpa-ide-filepath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-cpa-ide-editor {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+.dsh-cpa-ide-code {
+  padding: 8px 0;
+  font-size: 12.5px;
+  line-height: 20px;
+  font-family: var(--ds-font-family-code);
+}
+.dsh-cpa-ide-line {
+  display: flex;
+  min-width: max-content;
+}
+.dsh-cpa-ide-ln {
+  flex: none;
+  width: 52px;
+  padding: 0 10px 0 6px;
+  box-sizing: border-box;
+  text-align: right;
+  color: var(--dsw-alias-label-tertiary);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-cpa-ide-text {
+  flex: 1;
+  padding-right: 16px;
+  white-space: pre;
+}
+.dsh-cpa-ide-code-wrap .dsh-cpa-ide-line { min-width: 0; }
+.dsh-cpa-ide-code-wrap .dsh-cpa-ide-text {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.dsh-cpa-files-status {
-  margin: 0;
-  padding: 12px;
+.dsh-cpa-ide-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 24px;
   color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  text-align: center;
+}
+.dsh-cpa-ide-empty p { margin: 0; }
+.dsh-cpa-ide-error { color: var(--dsw-alias-state-error-primary); }
+.dsh-cpa-ide-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.dsh-cpa-ide-loadmore {
+  margin: 8px 0 16px 52px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  font: inherit;
   font-size: 12px;
 }
+.dsh-cpa-ide-loadmore:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-cpa-ide-code-status,
+.dsh-cpa-ide-code-error {
+  margin: 8px 0 0 52px;
+  padding: 0 12px 0 0;
+  font-size: 12px;
+}
+.dsh-cpa-ide-code-status { color: var(--dsw-alias-label-tertiary); }
+.dsh-cpa-ide-code-error { color: var(--dsw-alias-state-error-primary); }
 .dsh-cpa-sr-only {
   position: absolute;
   width: 1px;
@@ -1234,6 +1468,240 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function fileErrorText(error, t) {
+      const code = error && error.code
+      if (code === 'cross-project-files/read-unavailable') {
+        return typeof t === 'function' ? t('files.unavailable') : 'Project files are currently unavailable.'
+      }
+      const keys = {
+        'workspace-file/not-text': 'files.errorNotText',
+        'workspace-file/not-regular-file': 'files.errorNotRegular',
+        'workspace-file/not-found': 'files.errorFileNotFound',
+        'workspace-file/too-large': 'files.errorFileTooLarge',
+        'workspace-file/outside-workspace': 'files.errorFileUnavailable',
+      }
+      const key = keys[code]
+      if (key !== undefined) return typeof t === 'function' ? t(key) : key
+      return typeof t === 'function' ? t('files.loadFailed') : 'Unable to read this file.'
+    }
+
+    function createProjectFileViewerManager(options = {}) {
+      const { read, t } = options
+      const store = createStore({ sessionId: null, tabs: [], activePath: null, files: {}, wrap: false })
+      const controllers = new Map()
+      let disposed = false
+
+      function emptyState(sessionId, wrap) {
+        return { sessionId, tabs: [], activePath: null, files: {}, wrap: wrap === true }
+      }
+
+      function update(updater) {
+        if (disposed) return
+        const current = store.get()
+        const next = updater(current)
+        if (next !== current) store.set(next)
+      }
+
+      function abortFile(path) {
+        const controller = controllers.get(path)
+        if (controller === undefined) return
+        controller.abort()
+        controllers.delete(path)
+      }
+
+      function abortAll() {
+        for (const controller of controllers.values()) controller.abort()
+        controllers.clear()
+      }
+
+      async function loadFilePage(path, offset) {
+        if (disposed) return
+        const state = store.get()
+        const sessionId = state.sessionId
+        if (sessionId === null || state.files[path] === undefined) return
+        abortFile(path)
+        const controller = new AbortController()
+        controllers.set(path, controller)
+        const reset = offset === 1
+        update((current) => {
+          const file = current.files[path]
+          if (file === undefined) return current
+          return {
+            ...current,
+            files: {
+              ...current.files,
+              [path]: {
+                ...file,
+                loading: true,
+                error: null,
+                text: reset ? '' : file.text,
+                lines: reset ? 0 : file.lines,
+                eof: reset ? false : file.eof,
+                nextOffset: reset ? 1 : file.nextOffset,
+              },
+            },
+          }
+        })
+        let result
+        try {
+          if (typeof read !== 'function') {
+            result = { ok: false, error: { code: 'cross-project-files/read-unavailable' } }
+          } else {
+            result = await read(sessionId, path, offset, controller.signal)
+          }
+        } catch (error) {
+          result = { ok: false, error }
+        }
+        if (disposed || controller.signal.aborted) return
+        if (controllers.get(path) === controller) controllers.delete(path)
+        update((current) => {
+          if (current.sessionId !== sessionId) return current
+          const file = current.files[path]
+          if (file === undefined) return current
+          if (result && result.ok === true && result.value) {
+            const value = result.value
+            const pageText = typeof value.text === 'string' ? value.text : ''
+            const pageLines = typeof value.lines === 'number' ? value.lines : 0
+            const pageOffset = typeof value.offset === 'number' ? value.offset : offset
+            const resetNow = offset === 1
+            const baseText = resetNow ? '' : file.text
+            const text = baseText === '' ? pageText : (pageText === '' ? baseText : baseText + '\n' + pageText)
+            return {
+              ...current,
+              files: {
+                ...current.files,
+                [path]: {
+                  ...file,
+                  text,
+                  lines: resetNow ? pageLines : file.lines + pageLines,
+                  loading: false,
+                  error: null,
+                  eof: value.eof === true,
+                  nextOffset: pageOffset + pageLines,
+                },
+              },
+            }
+          }
+          return {
+            ...current,
+            files: {
+              ...current.files,
+              [path]: {
+                ...file,
+                loading: false,
+                error: fileErrorText(result && result.error, t),
+              },
+            },
+          }
+        })
+      }
+
+      function reset(sessionId) {
+        if (disposed) return
+        abortAll()
+        const current = store.get()
+        store.set(emptyState(typeof sessionId === 'string' ? sessionId : null, current.wrap))
+      }
+
+      function clear() {
+        if (disposed) return
+        abortAll()
+        const current = store.get()
+        store.set(emptyState(null, current.wrap))
+      }
+
+      function openFile(sessionId, pathValue, nameValue) {
+        if (disposed || typeof sessionId !== 'string' || typeof pathValue !== 'string' || pathValue === '') return
+        const state = store.get()
+        if (state.sessionId !== sessionId) return
+        const path = treePath(pathValue)
+        if (state.tabs.includes(path)) {
+          update((current) => ({ ...current, activePath: path }))
+          return
+        }
+        const name = typeof nameValue === 'string' && nameValue !== '' ? nameValue : baseName(path)
+        update((current) => ({
+          ...current,
+          tabs: current.tabs.concat(path),
+          activePath: path,
+          files: {
+            ...current.files,
+            [path]: { path, name, text: '', lines: 0, loading: true, error: null, eof: false, nextOffset: 1 },
+          },
+        }))
+        void loadFilePage(path, 1)
+      }
+
+      function closeFile(path) {
+        if (disposed) return
+        abortFile(path)
+        update((current) => {
+          const index = current.tabs.indexOf(path)
+          if (index < 0) return current
+          const tabs = current.tabs.filter((item) => item !== path)
+          const files = { ...current.files }
+          delete files[path]
+          let activePath = current.activePath
+          if (activePath === path) {
+            activePath = tabs[index] !== undefined ? tabs[index] : (index > 0 ? tabs[index - 1] : null)
+          }
+          return { ...current, tabs, files, activePath }
+        })
+      }
+
+      function setActiveFile(path) {
+        if (disposed) return
+        const state = store.get()
+        if (!state.tabs.includes(path)) return
+        update((current) => ({ ...current, activePath: path }))
+      }
+
+      function loadMoreFile(path) {
+        if (disposed) return
+        const file = store.get().files[path]
+        if (file === undefined || file.loading || file.eof) return
+        void loadFilePage(path, file.nextOffset || 1)
+      }
+
+      function reloadFile(path) {
+        if (disposed) return
+        if (store.get().files[path] === undefined) return
+        void loadFilePage(path, 1)
+      }
+
+      function reloadActive() {
+        if (disposed) return
+        const state = store.get()
+        if (state.activePath === null || state.files[state.activePath] === undefined) return
+        void loadFilePage(state.activePath, 1)
+      }
+
+      function setWrap(value) {
+        update((current) => ({ ...current, wrap: value === true }))
+      }
+
+      function dispose() {
+        if (disposed) return
+        disposed = true
+        abortAll()
+        store.set({ sessionId: null, tabs: [], activePath: null, files: {}, wrap: false })
+      }
+
+      return {
+        store,
+        reset,
+        clear,
+        openFile,
+        closeFile,
+        setActiveFile,
+        loadMoreFile,
+        reloadFile,
+        reloadActive,
+        setWrap,
+        dispose,
+      }
+    }
+
     function createPromptManager(options) {
       const {
         storage = null,
@@ -2009,6 +2477,19 @@ window.__ModuleLoader__.load({
       }, h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54 M13 2.5v3h-3' }))
     }
 
+    function cpaCloseIcon() {
+      return h('svg', {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        'aria-hidden': 'true',
+      }, h('path', { d: 'M4 4l8 8 M12 4l-8 8' }))
+    }
+
     function renderNote(key, text) {
       return h('div', { key: key, 'data-session-panel-row': '' },
         h('span', { 'data-row-part': 'body' },
@@ -2351,83 +2832,137 @@ window.__ModuleLoader__.load({
               }, t('dialog.close'))))))
     }
 
-    function ProjectFilesBody(props) {
+    function ProjectFilesModalHost(props) {
+      const state = props.useModal((value) => value)
+      const treeState = props.useTree(state && state.sessionId !== null ? state.sessionId : null, (value) => value)
+      const viewerState = props.useViewer(state && state.sessionId !== null ? state.sessionId : null, (value) => value)
+      const transport = typeof props.useFilesTransport === 'function'
+        ? props.useFilesTransport((value) => value)
+        : { status: 'ready' }
+      if (!state || state.open !== true) return null
       const {
-        useTabInfo,
+        useModal: _useModal,
+        useTree: _useTree,
+        useViewer: _useViewer,
+        useFilesTransport: _useFilesTransport,
+        ...rest
+      } = props
+      return h(ProjectFilesModal, {
+        ...rest,
+        key: state.sessionId,
+        state,
+        treeState,
+        viewerState,
+        transport,
+      })
+    }
+
+    function ProjectFilesModal(props) {
+      const {
+        state,
+        treeState,
+        viewerState,
+        transport,
         useProjects,
-        useFiles,
-        useFilesTransport,
-        tabKey,
-        sessionId,
-        open,
-        toggleDirectory,
+        openProject,
+        close,
         refresh,
+        toggleDirectory,
+        openFile,
+        closeFile,
+        setActiveFile,
+        loadMoreFile,
+        reloadFile,
+        setWrap,
+        openInPreview,
+        canOpenPreview,
         t,
         renderFactorySlot,
       } = props
-      const info = typeof useTabInfo === 'function'
-        ? useTabInfo()
-        : { tab: { id: 'tab', navigation: { params: {}, revision: 0 }, actions: {} }, panel: { id: null, isFloating: false } }
-      const tab = info && info.tab ? info.tab : { id: 'tab', navigation: { params: {}, revision: 0 }, actions: {} }
-      const panel = info && info.panel ? info.panel : { id: null, isFloating: false }
-      const snapshot = typeof useProjects === 'function' ? useProjects((value) => value) : {}
-      const transport = typeof useFilesTransport === 'function'
-        ? useFilesTransport((value) => value)
-        : { status: 'unavailable' }
-      const transportStatus = transport && typeof transport.status === 'string' ? transport.status : 'unavailable'
-      const filesState = typeof useFiles === 'function' ? useFiles((value) => value) : { tabs: {} }
-      const key = typeof tabKey === 'function' ? tabKey(tab.id) : null
-      const tabState = key !== null && filesState && filesState.tabs ? filesState.tabs[key] : undefined
-      const params = tab.navigation && tab.navigation.params ? tab.navigation.params : {}
-      const requestedRoot = typeof params.root === 'string' ? params.root : ''
-      const requestedName = typeof params.name === 'string' ? params.name : ''
-      const revision = tab.navigation && typeof tab.navigation.revision === 'number' ? tab.navigation.revision : 0
+      const sessionId = state.sessionId
+      const snapshot = typeof useProjects === 'function' ? useProjects(sessionId, (value) => value) : {}
+      const transportStatus = transport && typeof transport.status === 'string' ? transport.status : 'ready'
       React.useEffect(() => {
-        if (requestedRoot === '' || typeof open !== 'function' || transportStatus !== 'ready') return
-        if (tabState && tabState.root !== null && tabState.navigationRevision === revision) return
-        open(tab.id, requestedRoot, requestedName, revision)
-      }, [tab.id, requestedRoot, requestedName, revision, transportStatus])
+        if (transportStatus === 'ready' && state.open === true && treeState && treeState.error) {
+          if (typeof refresh === 'function') refresh()
+        }
+      }, [transportStatus])
+      const dialogRef = React.useRef(null)
+      const previousFocus = React.useRef(null)
+      const closeRef = React.useRef(close)
+      closeRef.current = close
+      React.useEffect(() => {
+        const doc = typeof document !== 'undefined' ? document : undefined
+        if (!doc) return
+        previousFocus.current = doc.activeElement
+        if (dialogRef.current && typeof dialogRef.current.focus === 'function') dialogRef.current.focus()
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            if (typeof event.stopPropagation === 'function') event.stopPropagation()
+            if (typeof closeRef.current === 'function') closeRef.current()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const rootElement = dialogRef.current
+          if (rootElement === null || typeof rootElement.querySelectorAll !== 'function') return
+          const focusable = Array.from(
+            rootElement.querySelectorAll('button:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'),
+          )
+          if (focusable.length === 0) {
+            event.preventDefault()
+            if (typeof rootElement.focus === 'function') rootElement.focus()
+            return
+          }
+          const first = focusable[0]
+          const last = focusable[focusable.length - 1]
+          const active = doc.activeElement
+          if (event.shiftKey && (active === first || active === rootElement)) {
+            event.preventDefault()
+            if (typeof last.focus === 'function') last.focus()
+          } else if (!event.shiftKey && active === last) {
+            event.preventDefault()
+            if (typeof first.focus === 'function') first.focus()
+          }
+        }
+        doc.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          doc.removeEventListener('keydown', onKeyDown, true)
+          const previous = previousFocus.current
+          if (previous && previous.isConnected !== false && typeof previous.focus === 'function') previous.focus()
+        }
+      }, [])
       const projects = projectFilesFromSnapshot(snapshot)
-      const root = tabState && typeof tabState.root === 'string' && tabState.root !== ''
-        ? tabState.root
-        : (requestedRoot !== '' ? treePath(requestedRoot) : '')
+      const root = treeState && typeof treeState.root === 'string' ? treeState.root : ''
       const optionProjects = projects.slice()
       if (root !== '' && !optionProjects.some((project) => project.root === root)) {
-        const fallbackName = tabState && tabState.root === root
-          && typeof tabState.title === 'string' && tabState.title !== ''
-          ? tabState.title
-          : (root === treePath(requestedRoot) && requestedName !== ''
-            ? requestedName
-            : baseName(root))
-        optionProjects.unshift({
-          root,
-          name: fallbackName,
-        })
+        const title = state.title || (treeState && treeState.title) || baseName(root)
+        optionProjects.unshift({ root, name: title })
       }
-      const loadingDirectory = tabState && tabState.directories
-        ? Object.values(tabState.directories).some((value) => value && value.loading === true)
-        : transportStatus === 'ready' && root !== ''
-      let liveMessage = ''
-      if (transportStatus === 'loading') liveMessage = t('files.loading')
-      else if (transportStatus !== 'ready') liveMessage = t('files.unavailable')
-      else if (root === '') liveMessage = optionProjects.length === 0 ? t('files.noProjects') : t('files.choose')
-      else if (tabState && typeof tabState.error === 'string' && tabState.error !== '') liveMessage = tabState.error
-      else if (loadingDirectory) liveMessage = t('files.loading')
       const options = []
-      if (root === '') {
-        options.push(h('option', { key: 'none', value: '' },
-          optionProjects.length === 0 ? t('files.noProjects') : t('files.choose')))
-      }
       for (const project of optionProjects) {
         options.push(h('option', { key: project.root, value: project.root },
           project.name + ' — ' + abbreviatePath(project.root, snapshot.home)))
       }
+      const tree = treeState || { root: null, title: '', entries: [], directories: {}, expanded: [], error: null }
+      const viewer = viewerState || { sessionId: null, tabs: [], activePath: null, files: {}, wrap: false }
+      const activeFile = viewer.activePath !== null && viewer.files ? viewer.files[viewer.activePath] : null
+      const treeLoading = tree.directories
+        ? Object.values(tree.directories).some((value) => value && value.loading === true)
+        : false
+      const previewAvailable = typeof canOpenPreview === 'function' ? canOpenPreview(sessionId) === true : false
+      let liveMessage = ''
+      if (transportStatus === 'loading') liveMessage = t('files.loading')
+      else if (treeLoading) liveMessage = t('files.loading')
+      else if (tree.error) liveMessage = tree.error
+      else if (activeFile && activeFile.loading) liveMessage = t('files.loading')
+      else if (activeFile && activeFile.error) liveMessage = activeFile.error
       let treeContent = null
-      if (transportStatus === 'ready' && root !== '') {
+      if (root !== '') {
         if (typeof renderFactorySlot === 'function') {
           treeContent = renderFactorySlot('sidebar.files.tree', {
             root,
-            entries: (tabState && Array.isArray(tabState.entries) ? tabState.entries : []).map((entry) => ({
+            entries: (Array.isArray(tree.entries) ? tree.entries : []).map((entry) => ({
               path: entry.path,
               name: entry.name,
               meta: {
@@ -2435,20 +2970,14 @@ window.__ModuleLoader__.load({
                 hidden: entry.name.startsWith('.') ? true : undefined,
               },
             })),
-            expanded: tabState && Array.isArray(tabState.expanded) ? tabState.expanded : [],
-            directories: tabState && tabState.directories
-              ? tabState.directories
-              : { [root]: { loading: true } },
+            expanded: Array.isArray(tree.expanded) ? tree.expanded : [],
+            directories: tree.directories || { [root]: { loading: true } },
+            current: viewer.activePath || undefined,
             onToggle: (entry, expanded) => {
-              if (typeof toggleDirectory === 'function') {
-                toggleDirectory(tab.id, entry.path, expanded)
-              }
+              if (typeof toggleDirectory === 'function') toggleDirectory(entry.path, expanded)
             },
             onOpen: (entry) => {
-              if (!tab || !tab.actions || typeof tab.actions.openResource !== 'function') return
-              const address = sessionFileAddress(sessionId, entry.path)
-              if (panel && panel.isFloating) tab.actions.openResource(address)
-              else tab.actions.openResource(address, { paneId: panel ? panel.id : undefined })
+              if (typeof openFile === 'function') openFile(entry.path, entry.name)
             },
           }, {
             fallback: h('p', { className: 'dsh-cpa-files-status' }, t('files.treeUnavailable')),
@@ -2457,52 +2986,157 @@ window.__ModuleLoader__.load({
           treeContent = h('p', { className: 'dsh-cpa-files-status' }, t('files.treeUnavailable'))
         }
       }
+      const tabs = Array.isArray(viewer.tabs) ? viewer.tabs : []
+      let editor
+      if (activeFile === null || activeFile === undefined) {
+        editor = h('div', { className: 'dsh-cpa-ide-empty' }, t('files.empty'))
+      } else if (activeFile.loading && activeFile.text === '') {
+        editor = h('div', { className: 'dsh-cpa-ide-empty' }, h('p', { role: 'status' }, t('files.loading')))
+      } else if (activeFile.error && activeFile.text === '') {
+        editor = h('div', { className: 'dsh-cpa-ide-empty' },
+          h('p', { className: 'dsh-cpa-ide-error', role: 'alert' }, activeFile.error),
+          h('div', { className: 'dsh-cpa-ide-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-cpa-ide-tool',
+              onClick: () => { if (typeof reloadFile === 'function') reloadFile(activeFile.path) },
+            }, t('files.retry')),
+            previewAvailable
+              ? h('button', {
+                type: 'button',
+                className: 'dsh-cpa-ide-tool',
+                onClick: () => { if (typeof openInPreview === 'function') openInPreview(sessionId, activeFile.path) },
+              }, t('files.openPreview'))
+              : null))
+      } else {
+        const lines = activeFile.text === '' ? [] : activeFile.text.split('\n')
+        editor = h('div', {
+          className: 'dsh-cpa-ide-code' + (viewer.wrap === true ? ' dsh-cpa-ide-code-wrap' : ''),
+          role: 'region',
+          'aria-label': activeFile.path,
+        },
+          ...lines.map((line, index) => h('div', { key: index, className: 'dsh-cpa-ide-line' },
+            h('span', { className: 'dsh-cpa-ide-ln', 'aria-hidden': 'true' }, String(index + 1)),
+            h('span', { className: 'dsh-cpa-ide-text' }, line === '' ? ' ' : line))),
+          activeFile.error ? h('div', { className: 'dsh-cpa-ide-code-error', role: 'alert' }, activeFile.error) : null,
+          activeFile.loading ? h('div', { className: 'dsh-cpa-ide-code-status', role: 'status' }, t('files.loading')) : null,
+          !activeFile.loading && !activeFile.error && activeFile.eof !== true
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-cpa-ide-loadmore',
+              onClick: () => { if (typeof loadMoreFile === 'function') loadMoreFile(activeFile.path) },
+            }, t('files.loadMore'))
+            : null)
+      }
       return h(React.Fragment, null,
         h('style', { key: 'style' }, CSS),
         h('div', {
-          key: 'page',
-          className: 'dsh-cpa-files-page',
-          'aria-busy': transportStatus === 'loading' || loadingDirectory,
+          key: 'overlay',
+          className: 'dsh-cpa-ide-root',
+          onMouseDown: (event) => {
+            if (event.target === event.currentTarget && typeof close === 'function') close()
+          },
         },
-          h('p', { className: 'dsh-cpa-sr-only', role: 'status', 'aria-live': 'polite' }, liveMessage),
-          h('div', { key: 'header', className: 'dsh-cpa-files-header' },
-            h('div', { key: 'picker', className: 'dsh-cpa-files-picker' },
-              cpaRepoIcon(),
-              h('select', {
-                key: 'select',
-                className: 'dsh-cpa-files-select',
-                value: root,
-                disabled: optionProjects.length === 0 || transportStatus !== 'ready',
-                'aria-label': t('files.project'),
-                onChange: (event) => {
-                  const value = event && event.target ? event.target.value : ''
-                  const project = optionProjects.find((item) => item.root === value)
-                  if (project && typeof open === 'function') open(tab.id, project.root, project.name, revision)
-                },
-              }, ...options)),
-            h('button', {
-              key: 'refresh',
-              type: 'button',
-              className: 'dsh-cpa-files-refresh',
-              title: t('files.refresh'),
-              'aria-label': t('files.refresh'),
-              disabled: transportStatus !== 'ready' || root === '' || loadingDirectory,
-              onClick: () => {
-                if (typeof refresh === 'function') refresh(tab.id)
-              },
-            }, cpaRefreshIcon())),
-          transportStatus === 'ready' && root !== ''
-            ? h('div', { key: 'root', className: 'dsh-cpa-files-root', title: root }, root)
-            : null,
-          h('div', { key: 'body', className: 'dsh-cpa-files-body' },
-            transportStatus === 'loading'
-              ? h('p', { className: 'dsh-cpa-files-status', role: 'status' }, t('files.loading'))
-              : transportStatus !== 'ready'
-                ? h('p', { className: 'dsh-cpa-files-status', role: 'status' }, t('files.unavailable'))
-                : root === ''
-                  ? h('p', { className: 'dsh-cpa-files-status', role: 'status' },
-                    optionProjects.length === 0 ? t('files.noProjects') : t('files.choose'))
-                  : treeContent)))
+          h('div', { key: 'mask', className: 'dsh-cpa-mask', 'aria-hidden': 'true' }),
+          h('div', {
+            key: 'dialog',
+            className: 'dsh-cpa-ide-dialog',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('files.title'),
+            'aria-busy': transportStatus === 'loading' || treeLoading
+              || (activeFile !== null && activeFile !== undefined && activeFile.loading === true),
+            tabIndex: -1,
+            ref: dialogRef,
+          },
+            h('p', { className: 'dsh-cpa-sr-only', role: 'status', 'aria-live': 'polite' }, liveMessage),
+            h('div', { key: 'header', className: 'dsh-cpa-ide-header' },
+              h('div', { key: 'picker', className: 'dsh-cpa-files-picker' },
+                cpaRepoIcon(),
+                h('select', {
+                  key: 'select',
+                  className: 'dsh-cpa-files-select',
+                  value: root,
+                  disabled: optionProjects.length === 0 || transportStatus !== 'ready',
+                  'aria-label': t('files.project'),
+                  onChange: (event) => {
+                    const value = event && event.target ? event.target.value : ''
+                    const project = optionProjects.find((item) => item.root === value)
+                    if (project && typeof openProject === 'function') openProject(sessionId, project.root, project.name)
+                  },
+                }, ...options)),
+              h('span', { className: 'dsh-cpa-ide-rootpath', title: root }, root),
+              h('button', {
+                key: 'refresh',
+                type: 'button',
+                className: 'dsh-cpa-ide-iconbutton',
+                title: t('files.refresh'),
+                'aria-label': t('files.refresh'),
+                onClick: () => { if (typeof refresh === 'function') refresh() },
+              }, cpaRefreshIcon()),
+              h('button', {
+                key: 'close',
+                type: 'button',
+                className: 'dsh-cpa-ide-iconbutton',
+                title: t('files.close'),
+                'aria-label': t('files.close'),
+                onClick: () => { if (typeof close === 'function') close() },
+              }, cpaCloseIcon())),
+            h('div', { key: 'body', className: 'dsh-cpa-ide-body' },
+              h('aside', { key: 'explorer', className: 'dsh-cpa-ide-explorer' },
+                h('div', { key: 'tree', className: 'dsh-cpa-ide-explorer-body' }, treeContent)),
+              h('section', { key: 'main', className: 'dsh-cpa-ide-main' },
+                h('div', { key: 'tabs', className: 'dsh-cpa-ide-tabs' },
+                  h('div', { key: 'tablist', className: 'dsh-cpa-ide-tablist' },
+                    ...tabs.map((path) => {
+                      const file = viewer.files ? viewer.files[path] : undefined
+                      const name = file && typeof file.name === 'string' && file.name !== '' ? file.name : baseName(path)
+                      const active = viewer.activePath === path
+                      return h('div', {
+                        key: path,
+                        className: 'dsh-cpa-ide-tab' + (active ? ' dsh-cpa-ide-tab-active' : ''),
+                        title: path,
+                      },
+                        h('button', {
+                          type: 'button',
+                          className: 'dsh-cpa-ide-tab-main',
+                          onClick: () => { if (typeof setActiveFile === 'function') setActiveFile(path) },
+                        }, name),
+                        h('button', {
+                          type: 'button',
+                          className: 'dsh-cpa-ide-tab-close',
+                          title: t('files.closeTab'),
+                          'aria-label': t('files.closeTab') + ': ' + name,
+                          onClick: (event) => {
+                            if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+                            if (typeof closeFile === 'function') closeFile(path)
+                          },
+                        }, cpaCloseIcon()))
+                    })),
+                  h('div', { key: 'tabtools', className: 'dsh-cpa-ide-tabtools' },
+                    activeFile !== null && activeFile !== undefined
+                      ? h('button', {
+                        type: 'button',
+                        className: 'dsh-cpa-ide-tool' + (viewer.wrap === true ? ' dsh-cpa-ide-tool-active' : ''),
+                        title: t('files.wrap'),
+                        'aria-label': t('files.wrap'),
+                        onClick: () => { if (typeof setWrap === 'function') setWrap(viewer.wrap !== true) },
+                      }, t('files.wrap'))
+                      : null)),
+                activeFile !== null && activeFile !== undefined
+                  ? h('div', { key: 'filebar', className: 'dsh-cpa-ide-filebar' },
+                    h('span', { className: 'dsh-cpa-ide-filepath', title: activeFile.path }, activeFile.path),
+                    previewAvailable
+                      ? h('button', {
+                        type: 'button',
+                        className: 'dsh-cpa-ide-tool',
+                        title: t('files.openPreview'),
+                        'aria-label': t('files.openPreview'),
+                        onClick: () => { if (typeof openInPreview === 'function') openInPreview(sessionId, activeFile.path) },
+                      }, t('files.openPreview'))
+                      : null)
+                  : null,
+                h('div', { key: 'editor', className: 'dsh-cpa-ide-editor' }, editor))))))
     }
 
     function FilesProjectSwitcher(props) {
@@ -2560,16 +3194,17 @@ window.__ModuleLoader__.load({
       projectFilesFromSnapshot,
       projectFilesTabKey,
       createProjectFilesManager,
+      createProjectFileViewerManager,
+      fileErrorText,
       createPromptManager,
       createSessionController,
       buildRows,
       EnvironmentRow,
       RegistrationOverlay,
       SuppressionOverlay,
-      ProjectFilesBody,
+      ProjectFilesModalHost,
+      ProjectFilesModal,
       FilesProjectSwitcher,
-      FILES_KIND,
-      FILES_TAB_ID,
     }
 
     return {
@@ -2604,6 +3239,19 @@ window.__ModuleLoader__.load({
           }
         }
         const projectFilesManager = createProjectFilesManager({ list: listProjectDirectory, t })
+        const readProjectFile = async (sessionId, path, offset, signal) => {
+          const remote = typeof ctx.get === 'function' ? ctx.get('remote.workspaceFiles') : undefined
+          if (!remote || typeof remote.read !== 'function') {
+            return { ok: false, error: { code: 'cross-project-files/read-unavailable' } }
+          }
+          try {
+            return await remote.read(sessionId, path, { offset }, signal)
+          } catch (error) {
+            return { ok: false, error }
+          }
+        }
+        const viewerManager = createProjectFileViewerManager({ read: readProjectFile, t })
+        const modalStore = createStore({ open: false, sessionId: null, root: null, title: '' })
         ctx.effect(() => {
           const remote = ctx.remote
           if (!remote || typeof remote.$mount !== 'function') {
@@ -2642,6 +3290,7 @@ window.__ModuleLoader__.load({
           }
         }, 'cross-project-access.project-files-remote')
         ctx.effect(() => () => { projectFilesManager.dispose() }, 'cross-project-access.project-files-manager')
+        ctx.effect(() => () => { viewerManager.dispose() }, 'cross-project-access.project-files-viewer')
         const promptManager = createPromptManager({
           storage,
           t,
@@ -2712,64 +3361,81 @@ window.__ModuleLoader__.load({
           React.useEffect(() => { controller.ensure() }, [controller])
           return value
         }
-        let openFilesTab = null
-        ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
-          const sidebarRight = scope.sidebarRight
-          const sidebarRightTabs = scope.sidebarRightTabs
-          if (!sidebarRight || !sidebarRightTabs) return
-          const openForSession = (sessionId, root, name) => {
-            if (typeof sidebarRight.openTab !== 'function') return false
-            const mounted = sidebarRight.mounted && typeof sidebarRight.mounted.getSnapshot === 'function'
-              ? sidebarRight.mounted.getSnapshot()
-              : undefined
-            if (mounted !== undefined && mounted !== sessionId) return false
-            try {
-              sidebarRight.openTab(FILES_KIND, { params: { root, name } })
-              return true
-            } catch {
-              return false
-            }
+        const EMPTY_TREE_STATE = {
+          root: null,
+          title: '',
+          entries: [],
+          directories: {},
+          expanded: [],
+          entriesByDir: {},
+          generation: 0,
+          navigationRevision: null,
+          error: null,
+        }
+        const EMPTY_VIEWER_STATE = { sessionId: null, tabs: [], activePath: null, files: {}, wrap: false }
+        const sidebarRightOf = () => (typeof ctx.get === 'function' ? ctx.get('sidebarRight') : undefined)
+        const previewOpenable = (sessionId) => {
+          const sidebarRight = sidebarRightOf()
+          if (!sidebarRight || typeof sidebarRight.openResource !== 'function') return false
+          const mounted = sidebarRight.mounted && typeof sidebarRight.mounted.getSnapshot === 'function'
+            ? sidebarRight.mounted.getSnapshot()
+            : undefined
+          return mounted === undefined || mounted === sessionId
+        }
+        const openInPreview = (sessionId, path) => {
+          const sidebarRight = sidebarRightOf()
+          if (!sidebarRight || typeof sidebarRight.openResource !== 'function') return false
+          const mounted = sidebarRight.mounted && typeof sidebarRight.mounted.getSnapshot === 'function'
+            ? sidebarRight.mounted.getSnapshot()
+            : undefined
+          if (mounted !== undefined && mounted !== sessionId) return false
+          try {
+            sidebarRight.openResource(sessionFileAddress(sessionId, path))
+            return true
+          } catch {
+            return false
           }
-          openFilesTab = openForSession
-          filesUi.set({ available: true })
-          scope.effect(() => () => {
-            if (openFilesTab === openForSession) openFilesTab = null
-            filesUi.set({ available: false })
-          }, 'cross-project-access.project-files-ui')
-          scope.effect(() => sidebarRightTabs.register({
-            id: FILES_TAB_ID,
-            kind: FILES_KIND,
-            priority: 'extension',
-            title: () => t('files.title'),
-          }), 'cross-project-access.project-files-type')
-          scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
-            name: 'sidebar.right.pane.tab',
-            key: FILES_TAB_ID,
-            locale: NS,
-            inject: (sessionId) => ({
-              sessionId,
-              useProjects: (selector) => useSessionProjects(sessionId, selector),
-              useFiles: (selector) => useStore(projectFilesManager.store, selector),
-              useFilesTransport: (selector) => useStore(filesTransport, selector),
-              tabKey: (tabId) => projectFilesTabKey(sessionId, tabId),
-              open: (tabId, root, title, navigationRevision) =>
-                projectFilesManager.open(sessionId, tabId, root, title, navigationRevision),
-              toggleDirectory: (tabId, path, expanded) =>
-                projectFilesManager.toggleDirectory(sessionId, tabId, path, expanded),
-              refresh: (tabId) => projectFilesManager.refresh(sessionId, tabId),
-            }),
-          }, ProjectFilesBody))
-          scope.slots.inject('sidebar.right.tab.files.actions', () => scope.slots.register({
-            name: 'sidebar.right.tab.files.actions',
-            id: 'cross-project-access.files-switcher',
-            order: 20,
-            locale: NS,
-            inject: (sessionId) => ({
-              useProjects: (selector) => useSessionProjects(sessionId, selector),
-              openProjectFiles: (root, name) => (openFilesTab === null ? false : openFilesTab(sessionId, root, name)),
-            }),
-          }, FilesProjectSwitcher))
-        })
+        }
+        const openProjectFiles = (sessionId, root, name) => {
+          if (!overlayAvailable || typeof root !== 'string' || root.trim() === '') return false
+          const treeRoot = treePath(root)
+          const title = typeof name === 'string' && name !== '' ? name : baseName(treeRoot)
+          modalStore.set({ open: true, sessionId, root: treeRoot, title })
+          viewerManager.reset(sessionId)
+          projectFilesManager.open(sessionId, 'modal', root, title)
+          return true
+        }
+        const closeProjectFiles = () => {
+          const current = modalStore.get()
+          modalStore.set({ ...current, open: false })
+          viewerManager.clear()
+        }
+        const refreshProjectFiles = () => {
+          const current = modalStore.get()
+          if (!current.open || current.sessionId === null) return
+          projectFilesManager.refresh(current.sessionId, 'modal')
+          viewerManager.reloadActive()
+        }
+        const toggleProjectDirectory = (path, expanded) => {
+          const current = modalStore.get()
+          if (current.sessionId === null) return
+          projectFilesManager.toggleDirectory(current.sessionId, 'modal', path, expanded)
+        }
+        const openModalFile = (path, name) => {
+          const current = modalStore.get()
+          if (current.sessionId === null) return
+          viewerManager.openFile(current.sessionId, path, name)
+        }
+        ctx.slots.inject('sidebar.right.tab.files.actions', () => ctx.slots.register({
+          name: 'sidebar.right.tab.files.actions',
+          id: 'cross-project-access.files-switcher',
+          order: 20,
+          locale: NS,
+          inject: (sessionId) => ({
+            useProjects: (selector) => useSessionProjects(sessionId, selector),
+            openProjectFiles: (root, name) => openProjectFiles(sessionId, root, name),
+          }),
+        }, FilesProjectSwitcher))
         ctx.effect(() => () => {
           for (const controller of controllers.values()) controller.dispose()
           controllers.clear()
@@ -2792,17 +3458,48 @@ window.__ModuleLoader__.load({
             locale: NS,
             inject: () => ({ manager: suppression }),
           }, SuppressionOverlay)
+          const disposeFilesModal = ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'cross-project-access.files-modal',
+            locale: NS,
+            inject: () => ({
+              useModal: (selector) => useStore(modalStore, selector),
+              useTree: (sessionId, selector) => useStore(projectFilesManager.store, (state) =>
+                selector(sessionId === null
+                  ? EMPTY_TREE_STATE
+                  : (state.tabs[projectFilesTabKey(sessionId, 'modal')] ?? EMPTY_TREE_STATE))),
+              useViewer: (sessionId, selector) => useStore(viewerManager.store, (state) =>
+                selector(sessionId === null || state.sessionId !== sessionId ? EMPTY_VIEWER_STATE : state)),
+              useProjects: (sessionId, selector) => useSessionProjects(sessionId, selector),
+              useFilesTransport: (selector) => useStore(filesTransport, selector),
+              openProject: (sessionId, root, name) => openProjectFiles(sessionId, root, name),
+              close: closeProjectFiles,
+              refresh: refreshProjectFiles,
+              toggleDirectory: toggleProjectDirectory,
+              openFile: openModalFile,
+              closeFile: (path) => viewerManager.closeFile(path),
+              setActiveFile: (path) => viewerManager.setActiveFile(path),
+              loadMoreFile: (path) => viewerManager.loadMoreFile(path),
+              reloadFile: (path) => viewerManager.reloadFile(path),
+              setWrap: (value) => viewerManager.setWrap(value),
+              openInPreview,
+              canOpenPreview: previewOpenable,
+            }),
+          }, ProjectFilesModalHost)
           overlayAvailable = true
+          filesUi.set({ available: true })
           suppression.setOverlayAvailable(true)
           for (const controller of controllers.values()) controller.evaluate()
           if (typeof promptManager.resume === 'function') promptManager.resume()
           return () => {
             overlayAvailable = false
+            filesUi.set({ available: false })
             if (typeof promptManager.suspend === 'function') promptManager.suspend()
             suppression.setOverlayAvailable(false)
             for (const controller of controllers.values()) controller.evaluate()
             if (typeof disposeDialog === 'function') disposeDialog()
             if (typeof disposeSuppressed === 'function') disposeSuppressed()
+            if (typeof disposeFilesModal === 'function') disposeFilesModal()
           }
         })
         ctx.slots.inject('conversation.session.panel.environment.row', () => ctx.slots.register({
@@ -2817,7 +3514,7 @@ window.__ModuleLoader__.load({
             suppress: (root) => suppression.suppress(root),
             unsuppress: (root) => suppression.unsuppress(root),
             openSuppressManager: () => suppression.openManage(),
-            openFiles: (root, name) => (openFilesTab === null ? false : openFilesTab(sessionId, root, name)),
+            openFiles: (root, name) => openProjectFiles(sessionId, root, name),
           }),
         }, EnvironmentRow))
       },
