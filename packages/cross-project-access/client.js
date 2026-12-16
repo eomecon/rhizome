@@ -1329,16 +1329,17 @@ window.__ModuleLoader__.load({
 
     function isWorkspaceFilesPrefix(event) {
       if (!event || event.defaultPrevented === true || event.isComposing === true) return false
-      if (event.code !== 'KeyB') return false
+      if (event.repeat === true) return false
       if (!(event.metaKey === true || event.ctrlKey === true)) return false
-      if (event.altKey === true || event.shiftKey === true) return false
-      return event.repeat !== true
+      if (event.altKey === true) return false
+      if (event.code === 'KeyB' && event.shiftKey !== true) return true
+      return event.code === 'KeyE' && event.shiftKey === true
     }
 
     function isWorkspaceFilesCommand(event) {
       if (!event || event.defaultPrevented === true || event.isComposing === true) return false
       if (event.code !== 'KeyP') return false
-      return event.ctrlKey !== true && event.metaKey !== true && event.altKey !== true
+      return event.altKey !== true
     }
 
     function projectFilesFromSnapshot(snapshot) {
@@ -4142,7 +4143,10 @@ window.__ModuleLoader__.load({
           return openProjectFiles(sessionId, info.root, info.title)
         }
         ctx.effect(() => {
-          if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+          const target = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+            ? window
+            : (typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null)
+          if (target === null) {
             return () => {}
           }
           let pending = false
@@ -4195,10 +4199,10 @@ window.__ModuleLoader__.load({
               }, 1200)
             }
           }
-          document.addEventListener('keydown', onKeyDown, true)
+          target.addEventListener('keydown', onKeyDown, true)
           return () => {
             clearPending()
-            document.removeEventListener('keydown', onKeyDown, true)
+            target.removeEventListener('keydown', onKeyDown, true)
           }
         }, 'cross-project-access.workspace-files-shortcut')
         const closeProjectFiles = () => {

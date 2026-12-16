@@ -72,7 +72,9 @@ Press **Ctrl+B** then **P** (Windows/Linux) or **Cmd+B** then **P** (macOS), lik
 a tmux prefix chord, to open the dialog for the current workspace. The prefix
 waits up to 1.2 seconds for the following key; pressing another key cancels it.
 Pressing the chord while the dialog is already open leaves the open file tabs
-untouched.
+untouched. You may keep Ctrl/Cmd held while pressing P. If the browser captures
+Ctrl/Cmd+B for its own bookmarks UI, use **Ctrl+Shift+E** then **P** (or
+**Cmd+Shift+E** then **P** on macOS) as the fallback prefix.
 
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree
