@@ -321,7 +321,7 @@ window.__ModuleLoader__.load({
   width: 300px;
   min-width: 240px;
   min-height: 0;
-  border-right: 1px solid var(--dsw-alias-border-l3);
+  border-left: 1px solid var(--dsw-alias-border-l3);
 }
 .dsh-cpa-ide-explorer-body {
   flex: 1;
@@ -3088,8 +3088,6 @@ window.__ModuleLoader__.load({
                 onClick: () => { if (typeof close === 'function') close() },
               }, cpaCloseIcon())),
             h('div', { key: 'body', className: 'dsh-cpa-ide-body' },
-              h('aside', { key: 'explorer', className: 'dsh-cpa-ide-explorer' },
-                h('div', { key: 'tree', className: 'dsh-cpa-ide-explorer-body' }, treeContent)),
               h('section', { key: 'main', className: 'dsh-cpa-ide-main' },
                 h('div', { key: 'tabs', className: 'dsh-cpa-ide-tabs' },
                   h('div', { key: 'tablist', className: 'dsh-cpa-ide-tablist' },
@@ -3141,7 +3139,9 @@ window.__ModuleLoader__.load({
                       }, t('files.openPreview'))
                       : null)
                   : null,
-                h('div', { key: 'editor', className: 'dsh-cpa-ide-editor' }, editor))))))
+                h('div', { key: 'editor', className: 'dsh-cpa-ide-editor' }, editor)),
+              h('aside', { key: 'explorer', className: 'dsh-cpa-ide-explorer' },
+                h('div', { key: 'tree', className: 'dsh-cpa-ide-explorer-body' }, treeContent))))))
     }
 
     function FilesProjectSwitcher(props) {

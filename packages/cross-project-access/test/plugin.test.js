@@ -2643,6 +2643,11 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
   const dialog = findNodes(element, (node) => node.type === 'div' && node.props.role === 'dialog')[0]
   assert.ok(dialog)
   assert.equal(dialog.props['aria-label'], 'files.title')
+  const body = findNodes(element, (node) => node.type === 'div' && node.props.className === 'dsh-cpa-ide-body')[0]
+  assert.deepEqual(
+    body.children.map((child) => child.props.className),
+    ['dsh-cpa-ide-main', 'dsh-cpa-ide-explorer'],
+  )
   const select = findNodes(element, (node) => node.type === 'select')[0]
   assert.equal(select.props.value, '/b/repo')
   select.props.onChange({ target: { value: '/b/lib' } })

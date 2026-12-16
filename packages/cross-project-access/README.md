@@ -67,7 +67,7 @@ a large IDE-style **Project files** dialog over the app, without creating a
 Session or changing the Session's workspace, working directory, or permissions.
 
 The dialog has a project selector, root path, and refresh control in its
-header; a file tree on the left; and editor tabs with a line-numbered code view
+header; editor tabs with a line-numbered code view on the left; and a file tree
 on the right. The project selector lists the Session's Environment projects:
 registered workspaces and unregistered Git roots; hidden projects are omitted.
 Clicking a file opens or activates its tab and reads paged UTF-8 text with line
