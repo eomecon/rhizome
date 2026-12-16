@@ -17,7 +17,7 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 6. 提供覆盖在应用上的大型项目文件弹窗，只读浏览当前会话的外部项目文件和 Markdown/代码内容（6.5，已实现）。
 7. 在项目文件弹窗中增加“文件 / 终端”视图切换，扩展同一弹窗为当前会话工作区的单终端视图；右侧边栏原有终端保留（6.6，新增增量）。
 
-实现计划只覆盖 6.6 终端视图增量及 5.1/5.5/7/9.3/10 的依赖、清单和测试更新；本规格 1–4、6.1–6.5 的现有行为是回归约束，不在本次增量中重写。
+实现计划只覆盖 6.6 终端视图增量及 5.1/5.5/6.3/7/9.3/9.4/10 的依赖、文案、清单和测试更新；本规格 1–4、6.1–6.5 的现有行为是回归约束，不在本次增量中重写。
 
 访问统计口径是**尝试访问**：以 `tool/call` 事件的参数为准，不等待执行结果。调用后续成功、失败、被沙箱或审批拒绝，都会显示，因为用户需要知道模型尝试访问了什么。界面中每行的悬停说明注明“按工具调用参数统计的尝试访问”。
 
@@ -176,7 +176,7 @@ Client 入口返回 `{ inject, apply }`：
   - `sidebar.files.tree`、`sidebar.right.tab.files.actions`、`sidebar.right.tab.guide.entry` 和 `conversation.session.panel.fold` 槽位：文件树通过 `renderFactorySlot('sidebar.files.tree', ...)` 消费（不是注册），缺少 Factory 时弹窗文件树显示本地化不可用提示；文件页头项目切换器、文件引导卡片替换、Environment 折叠控件通过 `ctx.slots.inject(...)` 可选注册，槽位不存在时只影响对应界面（文件引导卡片缺失时保留内置卡片）。右侧边栏服务用于弹窗里的“在预览中打开”，以及终端视图存在时读取 `sidebarRight.openTabs` 中的终端页签来计算窗口保留列表；通过 `ctx.get('sidebarRight')` 运行时探测。Client manifest 的 `dsh.client.inject` 声明 `@deepseek-ai/dsh-client-ui-sidebar-right` 和 `@deepseek-ai/dsh-client-ui-sidebar-files` 以保证加载顺序。
   - `shell.overlay` 的可用性谓词统一为：`ctx.slots.spec('shell.overlay') !== undefined` 或 `ctx.slots.inject('shell.overlay', ...)` 的注册回调已经执行；`filesUi.available` 是该谓词的 store 镜像，供 Environment 行的“查看文件”按钮和内部弹窗入口读取。谓词为假时不注册弹窗、不显示“查看文件”按钮，也不显示“管理已屏蔽项目”入口。
   - `webTerminals` 服务（`@deepseek-ai/dsh-api-terminal-controller`）：通过可选 `ctx.inject(['webTerminals'], ...)` 绑定，负责创建/关闭弹窗终端模型和包装窗口保留方法；缺失时终端视图显示不可用提示。Client manifest 的 `dsh.client.inject` 声明该包和 `@deepseek-ai/dsh-client-ui-sidebar-terminal` 以保证终端服务与 UI 加载顺序。
-  - `theme` 服务（`@deepseek-ai/dsh-client-ui-theme`）：通过 `ctx.get('theme')` 与 `ctx.on('theme/change', ...)` 可选读取主题快照（真实接口是 `getTheme()` 加 `theme/change` 事件，不是 SnapshotStore）；缺失时终端使用最小字体回退快照。
+  - `theme` 服务（`@deepseek-ai/dsh-client-ui-theme`）：通过 `ctx.get('theme')` 与 `ctx.on('theme/change', ...)` 可选读取主题快照（真实接口是 `getTheme()` 加 `theme/change` 事件，不是 SnapshotStore）；缺失时终端使用最小字体回退快照。manifest 中对 theme 包的 inject 只是加载顺序声明，不使插件等待或硬依赖该服务。
   - `shortcuts` 服务（`@deepseek-ai/dsh-client-shortcuts`）：通过可选 `ctx.inject(['shortcuts'], ...)` 注册“工作区文件”命令；缺失时不注册标准命令，自定义前缀快捷键仍可用。Client manifest 的 `dsh.client.inject` 声明该包以保证加载顺序。
   - `sidebar.right.pane.tab` 槽位中的内置终端 body 组件：以 key `@deepseek-ai/dsh-client-ui-sidebar-terminal` 通过 `ctx.slots.entries('sidebar.right.pane.tab')` 运行时查找，并用 `ctx.slots.subscribe('sidebar.right.pane.tab', ...)` 感知晚注册/替换/移除；槽位或组件缺失时终端视图显示不可用提示。Client manifest 的 `dsh.client.inject` 声明 `@deepseek-ai/dsh-client-ui-sidebar-terminal`。
   - `ctx.remote.$host.home`：是必需 `remote` 服务上的普通属性，不是 Cordis 服务，首个连接帧到达前为 `undefined`；其变化通过订阅 `connection/reset`（见 5.4）重新发布到界面。
@@ -325,11 +325,11 @@ Client 入口返回 `{ inject, apply }`：
 - 弹窗顶部 header 增加“文件 / 终端”双视图切换，默认显示文件视图；使用两个带 `aria-pressed` 的切换按钮（每个按钮有清晰的本地化可访问名称：`文件` / `终端`），终端面板使用 `role="region"` 和本地化 `aria-label`。切换视图不重置文件 manager 的标签、活动文件或树状态；在文件树中点击文件时如果当前处于终端视图，自动切回文件视图并打开该文件。
 - 终端视图布局：顶部项目选择器、根路径、刷新和关闭按钮保持可见；右侧文件树保持可见且可交互；终端替换左侧主区域（文件标签栏、当前文件栏和代码区），不挤占文件树。文件树行点击仍可切回文件视图并打开文件；终端视图内显示提示文案说明“终端运行在当前会话工作区，切换项目只影响文件浏览”。
 - 终端运行在当前 Session 的工作区中（由 `webTerminals` 服务决定当前工作目录），弹窗内始终只有一个终端实例；弹窗文件项目选择器只影响文件浏览，不切换终端目录。右侧边栏原有终端类型、引导卡、快捷键和已打开终端保持不变，弹窗终端是独立实例。
-- 终端采用懒创建：首次切到终端视图时，通过 `webTerminals.view(sessionId, key, contentId)` 创建模型，`key` 固定为 `cross-project-access.files-modal.terminal`，`contentId` 固定为 `'cross-project-access.files-modal.terminal:' + sessionId` 以保证内容身份全局唯一。模型保存在弹窗组件生命周期内；切换回文件视图只卸载终端 DOM（终端 body 卸载时 detach），终端进程继续运行；再次切回终端视图复用同一个模型。终端退出或被回收后点击“新建终端”时，先关闭旧模型，再用同一 key/contentId 创建新模型（close 会删除绑定，因此新模型获得新的 Host 终端身份，key/contentId 保持不变）。
+- 终端采用懒创建：首次切到终端视图时，通过 `webTerminals.view(sessionId, key, contentId)` 创建模型，`key` 固定为 `cross-project-access.files-modal.terminal`，`contentId` 固定为 `'cross-project-access.files-modal.terminal:' + sessionId` 以保证内容身份全局唯一。模型由插件级 `modalTerminalCoordinator` 在弹窗打开期间持有，React 弹窗组件只通过协调器取得模型；切换回文件视图只卸载终端 DOM（终端 body 卸载时 detach），终端进程继续运行；再次切回终端视图复用协调器里的同一个模型。终端退出或被回收后点击“新建终端”时，协调器先关闭旧模型，再用同一 key/contentId 创建新模型（close 会删除绑定，因此新模型获得新的 Host 终端身份，key/contentId 保持不变）。
 - 关闭弹窗（关闭按钮、遮罩、Escape 在非终端焦点下）或插件卸载时调用 `webTerminals.close(sessionId, key, contentId)` 结束弹窗终端并释放保留；重新打开弹窗默认回到文件视图，首次进入终端会创建新的终端。
-- 模型所有者：在 `apply` 中创建一个插件级 `modalTerminalCoordinator`，而不是让 React 组件直接持有唯一模型引用。协调器提供 `ensure(sessionId)`（懒创建并返回 `TerminalView`，登记为当前弹窗模型）、`restart()`（关闭旧模型后用同一 key/contentId 创建新模型）、`close()`（关闭并清除模型、释放保留）、`snapshot()`（当前模型/可用状态，供弹窗订阅）和 `updateRetention()`（调用包装后的 `webTerminals.retainTabs`）；协调器同时负责 slot 组件查找、主题/本地化注入所需服务读取，以及 `webTerminals` 服务替换时的清理与重建。弹窗组件通过注入的协调器方法创建/关闭模型，只订阅其快照；保留包装器同步读取协调器的“当前弹窗模型是否存在”。终端关闭后协调器清除模型但保留已安装的包装器，下次 `ensure` 复用包装器。
+- 模型所有者：在 `apply` 中创建一个插件级 `modalTerminalCoordinator`，而不是让 React 组件直接持有唯一模型引用。协调器提供 `ensure(sessionId)`（懒创建并返回 `TerminalView`，登记为当前弹窗模型；若已有不同 `sessionId` 的模型则先按 `close()` 关闭旧模型再创建，因此同时只存在一个弹窗终端）、`restart()`（关闭旧模型后用同一 key/contentId 创建新模型）、`close()`（关闭并清除模型、释放保留）、`snapshot()`（当前模型/可用状态，供弹窗订阅）和 `updateRetention()`（读取当前侧栏 `kind === 'terminal'` 页签列表，缺失或不可读时用 `[]`，然后调用包装器；包装器在协调器有当前模型时追加弹窗项，因此这里只传侧栏列表以避免重复追加）。协调器同时负责 slot 组件查找、主题/本地化注入所需服务读取，以及 `webTerminals` 服务替换/消失时的清理与重建。弹窗组件通过注入的协调器方法创建/关闭模型，只订阅其快照；保留包装器同步读取协调器的“当前弹窗模型是否存在”。终端关闭后协调器清除模型但保留已安装的包装器，下次 `ensure` 复用包装器。`theme/change` 监听和 `sidebar.right.pane.tab` 槽位订阅由协调器/插件 effect 持有，在服务替换或插件卸载时释放，旧监听不得在清理后更新状态。
 - 浏览器刷新行为：弹窗终端使用固定的 `contentId`，而 `webTerminals.view` 会沿用终端控制器持久化的内容绑定；因此**浏览器在弹窗终端存在时刷新页面**会走 DSH 原生恢复路径，重新打开弹窗并进入终端视图时可能重新连接刷新前的 Host 终端，而不是保证创建新进程；正常关闭弹窗（调用 `close`）会删除该绑定，之后首次进入终端创建新终端。该刷新恢复行为沿用 DSH 终端控制器，不由本插件额外持久化或清理；测试断言使用固定 key/contentId 创建，正常关闭后再次创建走新模型。
-- `webTerminals` 服务替换：协调器清除旧模型引用并尽力关闭旧服务上的终端，恢复旧包装并在新服务到达时重新安装包装。如果弹窗当前在终端视图且 UI 可用性谓词仍为真，则在新服务上按同一 key/contentId 懒创建新终端模型并显示加载/原生状态；如果当前在文件视图，只清除旧模型，下次切到终端视图时再创建。`webTerminals` 缺失期间显示不可用提示。
+- `webTerminals` 服务替换或消失：服务替换时协调器清除旧模型引用并尽力关闭旧服务上的终端，恢复旧包装并在新服务到达时重新安装包装；服务消失（未替换）时同样清除旧模型引用、尽力关闭旧终端、若当前方法仍是本插件包装器则恢复原方法，并释放主题/槽位监听，之后显示不可用提示。如果弹窗当前在终端视图且 UI 可用性谓词仍为真，则在新服务上按同一 key/contentId 懒创建新终端模型并显示加载/原生状态；如果当前在文件视图或服务已消失，只清除旧模型，下次服务可用并切到终端视图时再创建。`webTerminals` 缺失期间显示不可用提示；服务重新到达时重新安装包装器。
 - 原生界面复用内置终端插件在 `sidebar.right.pane.tab` 中以 key `@deepseek-ai/dsh-client-ui-sidebar-terminal` 注册的终端 body 组件（当前实现为懒加载 xterm 的 `LazyTerminalBody`；该包不公开导出 `TerminalBody`）。插件在渲染时通过 `ctx.slots.entriesOfSlot('sidebar.right.pane.tab')` 选择 key `@deepseek-ai/dsh-client-ui-sidebar-terminal` 的当前 live winner 条目并读取其 `component`（不调用该条目的 `inject`，不使用会把被遮蔽条目也返回的 `entries()`）；通过 `ctx.slots.subscribe('sidebar.right.pane.tab', ...)` 维护可用组件版本，槽位晚注册或组件替换时重新渲染，移除时关闭/释放弹窗终端并显示降级提示。弹窗向该组件提供（以下形状与当前内置 `TerminalBody` 的实现耦合，升级时需同步验证）：
   - 合成的 `useTabInfo()`：返回 `{ tab: { id: key, visible: true, actions: { openTab: (kind, options) => ... } } }`，其中 `openTab('terminal', { replaceTab: true })` 触发弹窗终端重建；
   - `useTerminal(key, selector?)`：`key` 参数忽略，从当前 `TerminalView.state` 读取快照；传入 `selector` 时返回 `selector(snapshot)`；弹窗通过 `React.useSyncExternalStore` 或等价的订阅/重渲染实现，测试桩可使用 `useState` + `useEffect`；
@@ -338,7 +338,7 @@ Client 入口返回 `{ inject, apply }`：
   - `t`：绑定终端插件已注册的 `sidebarTerminal` 文案命名空间；
   - 终端容器带 `data-cpa-terminal` 标记，外层样式保证终端组件获得确定的高度和 `min-height: 0` 的弹性布局。
   如果终端插件未加载、槽位组件缺失、`webTerminals` 服务不可用或 `sidebarRight.openTabs` 不可读取，终端视图按 5.5 的唯一可用性谓词显示本地化“终端不可用”提示，不创建终端，文件视图不受影响。
-- 窗口保留：内置终端插件每次订阅 `sidebarRight.openTabs` 变化都会用仅含侧栏终端页签的列表调用 `webTerminals.retainTabs(...)`，全量替换并会释放未列出的终端 hold；仅靠后订阅再合并会在订阅顺序变化时丢失弹窗终端的 hold。为保证确定性，插件在 `webTerminals` 可用时包装其实例的 `retainTabs` 方法并**在插件生命周期内保持包装**（与 UI 可用性谓词无关）：包装器保存当时的 `retainTabs` 引用和接收者，接收调用方传入的页签列表，在协调器存在当前弹窗终端模型时同步追加弹窗合成项 `{ sessionId, tabId: key, contentId }` 后调用原始方法；没有弹窗终端时原样转发。包装器在 `webTerminals` 服务到达时安装；只有在当前方法仍是本插件的包装器时才恢复原方法（避免覆盖其他包装器叠层的改动），保留原函数的 `this` 接收者和返回值。服务被替换时先恢复旧服务的包装（若仍由本插件安装）、清除旧弹窗模型引用（尽力关闭旧模型）并在新服务上重新安装；仅在插件卸载时恢复原方法。创建弹窗终端时用当前侧栏终端页签调用一次（经包装器）；关闭弹窗终端时**不恢复包装器**，只清除协调器中的模型引用并用仅侧栏终端页签（缺失时为 `[]`）调用一次 `retainTabs`，包装器按“无弹窗终端”原样转发以释放 hold；下次创建终端仍复用同一包装器。插件卸载时恢复到原方法并用仅侧栏终端页签调用一次。该方法包装是受控兼容层，卸载或服务替换时必须恢复。
+- 窗口保留：内置终端插件每次订阅 `sidebarRight.openTabs` 变化都会用仅含侧栏终端页签的列表调用 `webTerminals.retainTabs(...)`，全量替换并会释放未列出的终端 hold；仅靠后订阅再合并会在订阅顺序变化时丢失弹窗终端的 hold。为保证确定性，插件在 `webTerminals` 可用时包装其实例的 `retainTabs` 方法并**在插件生命周期内保持包装**（与 UI 可用性谓词无关）：包装器保存当时的 `retainTabs` 引用和接收者，接收调用方传入的页签列表，在协调器存在当前弹窗终端模型时同步追加弹窗合成项 `{ sessionId, tabId: key, contentId, kind: 'terminal' }` 后调用原始方法；没有弹窗终端时原样转发。包装器在 `webTerminals` 服务到达时安装；只有在当前方法仍是本插件的包装器时才直接恢复原方法；若已有其他插件在本包装器之上继续包装，则不覆盖当前方法，只清除协调器状态使本包装器变为直通，避免破坏外层链，保留原函数的 `this` 接收者和返回值。服务被替换/消失时按上述生命周期处理；仅在插件卸载时对当前仍为本插件包装器的链节点恢复原方法。创建弹窗终端时用当前侧栏终端页签调用一次（经包装器）；关闭弹窗终端时**不恢复包装器**，只清除协调器中的模型引用并用仅侧栏终端页签（缺失时为 `[]`）调用一次 `retainTabs`，包装器按“无弹窗终端”原样转发以释放 hold；下次创建终端仍复用同一包装器。插件卸载时若当前方法仍是本插件包装器则恢复原方法，并用仅侧栏终端页签调用一次。该方法包装是受控兼容层，卸载或服务替换时必须正确处理叠层。
 - 键盘隔离：弹窗的 Escape/焦点循环监听在事件目标位于 `[data-cpa-terminal]`、`[data-sidebar-terminal]` 或 `.xterm` 内时直接放行，`Tab`/`Shift+Tab` 和 `Escape` 交给终端；自定义 tmux 前缀监听同样放行这些终端目标。终端内提示文案说明“终端运行在当前会话工作区，切换项目只影响文件浏览”。
 
 ## 7. 错误处理
@@ -359,7 +359,7 @@ Client 入口返回 `{ inject, apply }`：
   - `remote.workspaceFiles` 失败：不影响 `.git` 目录检测。
   - 注册失败：留在对话框内，不关闭、不写提示记录，不清空其他外部项目。
   - 异步分类期间输入变化或卸载：取消进行中的请求，丢弃过期代数结果，不发布陈旧快照。
-  - 插件卸载：释放 sessions/workspaces 订阅和配置表单订阅，取消远程请求，卸载手动挂载的 Remote contribution，清空控制器、项目文件 manager、缓存、屏蔽状态和对话框队列；关闭弹窗终端、恢复被包装的 `webTerminals.retainTabs` 并释放弹窗终端的窗口保留。
+  - 插件卸载：释放 sessions/workspaces 订阅和配置表单订阅，取消远程请求，卸载手动挂载的 Remote contribution，清空控制器、项目文件 manager、缓存、屏蔽状态和对话框队列；关闭弹窗终端、释放 `theme/change` 监听和 `sidebar.right.pane.tab` 槽位订阅、释放弹窗终端的窗口保留，并按 6.6 的叠层规则恢复被包装的 `webTerminals.retainTabs`（若当前方法仍是本插件包装器；否则保持本包装器直通且不覆盖外层包装）。
 
 ## 8. 已知限制
 
@@ -412,7 +412,7 @@ Client 入口返回 `{ inject, apply }`：
 
 1. 设置 `globalThis.window = { __ModuleLoader__: { load(def) { captured = def } } }`，然后导入 `client.js`（利用动态 import 的副作用执行注册）。
 2. 调用 `captured.factory(requireStub)` 得到插件对象；`requireStub` 对 `'react'` 返回轻量 stub（提供 `createElement` 以及组件用到的 `useState`/`useEffect`/`useRef`/`useSyncExternalStore` 最小实现），其余模块不在测试中使用。
-3. 插件对象除 `inject`、`apply` 外附带 `__testing` 属性，暴露 `normalizeAbsolute`、`parentOf`、`isWithin`、`matchWorkspace`、分类函数、控制器工厂、视图模型构建函数和 React 组件函数。DSH 的模块加载器只读取 `inject`/`apply`，忽略额外属性。
+3. 插件对象除 `inject`、`apply` 外附带 `__testing` 属性，暴露 `normalizeAbsolute`、`parentOf`、`isWithin`、`matchWorkspace`、分类函数、控制器工厂、视图模型构建函数、`createModalTerminalCoordinator`（供测试直接构造并断言 `ensure`/`restart`/`close`/`snapshot`/`updateRetention`）和 React 组件函数；集成测试也可通过 `apply` 注入的协调器接口捕获同一实例。DSH 的模块加载器只读取 `inject`/`apply`，忽略额外属性。
 4. 测试不启动浏览器、不挂载真实 DOM；UI 测试断言视图模型和用 stub React 构造的元素树/字符串结果。
 
 用例：
@@ -438,7 +438,7 @@ Client 入口返回 `{ inject, apply }`：
   - 非项目路径不显示任何行；Host 配置表单加载中暂不弹窗；屏蔽项目后行与确认窗消失，排队/当前（非忙碌）对话框被跳过且不写提示记录；取消屏蔽后条目恢复；管理对话框列出、逐项取消屏蔽、写入失败显示错误、Escape/遮罩关闭；配置表单缺失时屏蔽控件隐藏且项目显示照常。
   - Host 项目文件列表：仅允许当前工作区、注册工作区（包含已访问路径）和含 `.git` 的 Git 根；目录越界、相对路径、未知会话、非目录、非注册根和解析到根外的符号链接被拒绝；返回排序后的文件/目录条目和截断标志。
   - Client 项目文件：Remote contribution 手动挂载/卸载及 descriptor 字段校验；IDE 弹窗、内置文件页头切换器、工作区文件引导卡片和 Environment 查看文件按钮注册（overlay 缺失时按钮不显示）；引导卡片点击打开当前工作区弹窗，失败回退内置 Files 页；Ctrl+B / Cmd+B 前缀后再按 P 打开当前工作区弹窗，单独按键或按其他键取消，弹窗已打开时不重置标签；同源父窗口/frame 目标收集；DSH shortcuts 服务命令注册及 `resolve` 分发；树 manager 加载/展开/刷新/错误映射/旧代数丢弃/卸载取消；文件视图 manager 分页读取/加载更多/预览标签复用/固定标签/关闭/错误映射；弹窗渲染项目下拉、文件树、代码行号/语法高亮、自动换行、Markdown 预览/源码切换、刷新/关闭/预览按钮；无项目时切换器返回空。
-  - Client 终端弹窗（终端相关用例放在 `test/plugin.test.js`）：文件/终端视图切换按钮 `aria-pressed` 状态与终端面板 `aria-label`、终端视图只替换左侧主区域且保留项目选择器/文件树；首次进入终端时懒创建 `webTerminals.view` 模型并传入固定 key/contentId；切换视图卸载终端 DOM 但复用模型且不丢失文件 manager 状态，关闭弹窗调用 `webTerminals.close` 并释放保留；终端退出后的重建；`view(key)` 函数契约、通过 `entriesOfSlot` 选择 live winner 的终端槽位组件晚注册/替换/移除、主题变化重渲染、本地化、合成 `useTabInfo`/`useTerminal` 接入；`webTerminals`/`sidebarRight.openTabs`/终端组件按 5.5 唯一谓词缺失时显示不可用提示，以及模型存在后可用性丢失时关闭模型；`modalTerminalCoordinator` 的 `ensure`/`restart`/`close`/`snapshot`/`updateRetention` 与终端视图/插件生命周期联动；`retainTabs` 包装器在侧栏终端页签变化、弹窗关闭和插件卸载时合并/恢复保留列表，不依赖订阅顺序，保留 `this` 和返回值，终端关闭后包装仍保留并在下次创建复用，服务替换时清理旧包装并重新安装，已有其他包装器叠层时不被覆盖；固定 contentId 在正常关闭后重新创建新模型、模拟刷新后的既有绑定恢复；终端内 Tab/Escape 不被弹窗焦点循环或关闭逻辑拦截，tmux 前缀监听放行 `[data-cpa-terminal]`/`[data-sidebar-terminal]`/`.xterm` 目标；文件树点击文件自动切回文件视图。
+  - Client 终端弹窗（终端相关用例放在 `test/plugin.test.js`，协调器单测可直接使用 `__testing.createModalTerminalCoordinator`）：文件/终端视图切换按钮 `aria-pressed` 状态与终端面板 `aria-label`、终端视图只替换左侧主区域且保留项目选择器/文件树；首次进入终端时懒创建 `webTerminals.view` 模型并传入固定 key/contentId；切换视图卸载终端 DOM 但复用协调器模型且不丢失文件 manager 状态，切换不同 session 时关闭旧模型，关闭弹窗调用 `webTerminals.close` 并释放保留；终端退出后的重建；`view(key)` 函数契约、通过 `entriesOfSlot` 选择 live winner 的终端槽位组件晚注册/替换/移除、主题变化重渲染及监听释放、本地化、合成 `useTabInfo`/`useTerminal` 接入；`webTerminals`/`sidebarRight.openTabs`/终端组件按 5.5 唯一谓词缺失时显示不可用提示，以及模型存在后可用性丢失时关闭模型；`modalTerminalCoordinator` 的 `ensure`/`restart`/`close`/`snapshot`/`updateRetention` 与终端视图/插件生命周期联动，`updateRetention` 只传侧栏终端列表而不重复追加弹窗项；`retainTabs` 包装器在侧栏终端页签变化、弹窗关闭和插件卸载时合并/恢复保留列表，不依赖订阅顺序，保留 `this` 和返回值，终端关闭后包装仍保留并在下次创建复用，服务替换/消失时清理旧包装并重新安装，已有其他包装器叠层时不被覆盖且本包装器直通；固定 contentId 在正常关闭后重新创建新模型、模拟刷新后的既有绑定恢复；终端内 Tab/Escape 不被弹窗焦点循环或关闭逻辑拦截，tmux 前缀监听放行 `[data-cpa-terminal]`/`[data-sidebar-terminal]`/`.xterm` 目标；文件树点击文件自动切回文件视图。
 
 ### 9.4 包级检查
 
