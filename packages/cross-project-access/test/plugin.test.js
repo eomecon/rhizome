@@ -1905,6 +1905,7 @@ function makeApplyContext(options = {}) {
   const tabTypes = []
   const openedTabs = []
   const remoteContributions = []
+  let remoteContributionsDisposed = 0
   const form = options.configForm ?? fakeConfigForm(suppressed)
   const configFormsCalls = []
   const configFormsInjections = []
@@ -1944,6 +1945,7 @@ function makeApplyContext(options = {}) {
     },
   }
   const sidebarRight = {
+    mounted: { getSnapshot: () => options.mountedSession ?? 's1' },
     openTab(kind, tabOptions) {
       openedTabs.push({ kind, options: tabOptions })
       return true
@@ -1997,7 +1999,7 @@ function makeApplyContext(options = {}) {
         ? {
           async $mount(contribution) {
             remoteContributions.push(contribution)
-            return async () => {}
+            return async () => { remoteContributionsDisposed += 1 }
           },
         }
         : {}),
@@ -2028,6 +2030,7 @@ function makeApplyContext(options = {}) {
   return {
     ctx, registrations, locales, effects, sessionsList, workspacesList, remotes, form, configFormsCalls,
     tabTypes, openedTabs, remoteContributions,
+    get remoteContributionsDisposed() { return remoteContributionsDisposed },
     enableConfigForms: invokeConfigForms,
     fireOverlayDispose() {
       const dispose = overlayDisposer
@@ -2359,15 +2362,45 @@ test('EnvironmentRow opens project files from workspace and git rows', () => {
   const { element, calls } = renderEnvironment(snapshot)
   const buttons = findNodes(
     element,
-    (node) => node.type === 'button' && textOf(node) === 'action.viewFiles',
+    (node) => node.type === 'button' && node.props.title === 'action.viewFiles',
   )
   assert.equal(buttons.length, 2)
+  assert.equal(buttons[0].props['aria-label'], 'action.viewFiles: Lib')
+  assert.equal(buttons[1].props['aria-label'], 'action.viewFiles: repo')
   buttons[0].props.onClick()
   buttons[1].props.onClick()
   assert.deepEqual(calls.files, [
     { root: '/home/u/lib', name: 'Lib' },
     { root: '/b/repo', name: 'repo' },
   ])
+})
+
+test('EnvironmentRow hides View files when the project files UI is unavailable', () => {
+  const snapshot = {
+    phase: 'ready',
+    registered: [{ workspaceId: 'w', title: 'Lib', root: '/home/u/lib', access: 'read' }],
+    git: [{ root: '/b/repo', name: 'repo', access: 'write' }],
+    other: [],
+    truncated: false,
+    remoteSkipped: false,
+    canRegister: true,
+    expanded: false,
+    home: '/home/u',
+  }
+  const available = renderEnvironment(snapshot, {
+    useFilesFeature: (selector) => selector({ available: true }),
+  })
+  assert.equal(
+    findNodes(available.element, (node) => node.type === 'button' && node.props.title === 'action.viewFiles').length,
+    2,
+  )
+  const unavailable = renderEnvironment(snapshot, {
+    useFilesFeature: (selector) => selector({ available: false }),
+  })
+  assert.equal(
+    findNodes(unavailable.element, (node) => node.type === 'button' && node.props.title === 'action.viewFiles').length,
+    0,
+  )
 })
 
 test('sessionFileAddress encodes absolute session-scoped file paths', () => {
@@ -2389,7 +2422,9 @@ test('project files manager loads roots, expands directories, refreshes, and rep
   const calls = []
   const list = async (sessionId, root, dir) => {
     calls.push({ sessionId, root, dir })
-    if (dir === '/bad') return { ok: false, error: { code: 'x', message: 'boom' } }
+    if (dir === '/bad') {
+      return { ok: false, error: { code: 'x', message: 'cross-project-files: directory is unavailable' } }
+    }
     return { ok: true, value: { path: dir, entries: tree[dir] ?? [], truncated: false } }
   }
   const manager = T.createProjectFilesManager({ list, t: tf })
@@ -2436,8 +2471,8 @@ test('project files manager loads roots, expands directories, refreshes, and rep
     assert.equal(manager.getTab('s1', 't1').expanded.includes('/b/repo/src'), false)
 
     manager.open('s1', 't2', '/bad', 'bad')
-    await waitFor(() => manager.getTab('s1', 't2').directories['/bad']?.failure === 'boom')
-    assert.equal(manager.getTab('s1', 't2').error, 'boom')
+    await waitFor(() => manager.getTab('s1', 't2').directories['/bad']?.failure === 'files.errorUnavailable')
+    assert.equal(manager.getTab('s1', 't2').error, 'files.errorUnavailable')
     assert.equal(manager.getTab('s1', 't2').entries.length, 0)
   } finally {
     manager.dispose()
@@ -2525,8 +2560,8 @@ test('ProjectFilesBody renders the project selector and file tree actions', () =
     toggleDirectory: (...args) => calls.toggle.push(args),
     refresh: (tabId) => calls.refresh.push(tabId),
     t: tf,
-    renderFactorySlot(name, input) {
-      calls.tree = { name, input }
+    renderFactorySlot(name, input, options) {
+      calls.tree = { name, input, options }
       return null
     },
   }
@@ -2549,6 +2584,7 @@ test('ProjectFilesBody renders the project selector and file tree actions', () =
   assert.deepEqual(calls.refresh, ['tab1'])
 
   assert.equal(calls.tree.name, 'sidebar.files.tree')
+  assert.equal(textOf(calls.tree.options.fallback), 'files.treeUnavailable')
   assert.equal(calls.tree.input.root, '/b/repo')
   assert.deepEqual(calls.tree.input.entries.map((entry) => entry.path), [
     '/b/repo/src',
@@ -2635,8 +2671,21 @@ test('apply wires the project files remote, tab type, switcher slot, and Environ
     assert.equal(fixture.tabTypes[0].kind, T.FILES_KIND)
     assert.equal(fixture.tabTypes[0].id, T.FILES_TAB_ID)
     assert.equal(fixture.remoteContributions.length, 1)
-    assert.ok(fixture.remoteContributions[0].descriptors.some((descriptor) =>
-      descriptor.namespace === 'crossProjectFiles' && descriptor.method === 'list'))
+    const descriptor = fixture.remoteContributions[0].descriptors[0]
+    assert.equal(descriptor.namespace, 'crossProjectFiles')
+    assert.equal(descriptor.method, 'list')
+    assert.equal(descriptor.service, 'crossProjectFiles')
+    assert.deepEqual(descriptor.invocation, { kind: 'direct' })
+    assert.deepEqual(descriptor.cancellation, { parameter: 'signal' })
+    assert.deepEqual(descriptor.parameters.map((parameter) => parameter.name), ['sessionId', 'root', 'dir'])
+    for (const parameter of descriptor.parameters) {
+      assert.equal(parameter.codec.mode, 'strict')
+      assert.equal(typeof parameter.codec.typeSymbol, 'string')
+      assert.equal(typeof parameter.codec.create, 'function')
+    }
+    assert.equal(descriptor.result.mode, 'strict')
+    assert.equal(typeof descriptor.result.typeSymbol, 'string')
+    assert.equal(typeof descriptor.result.create, 'function')
     const bodyReg = fixture.registrations.find((entry) =>
       entry.definition.name === 'sidebar.right.pane.tab' && entry.definition.key === T.FILES_TAB_ID)
     const actionReg = fixture.registrations.find((entry) =>
@@ -2654,6 +2703,7 @@ test('apply wires the project files remote, tab type, switcher slot, and Environ
     const rowReg = fixture.registrations.find((entry) =>
       entry.definition.name === 'conversation.session.panel.environment.row')
     const row = rowReg.definition.inject('s1')
+    assert.equal(typeof row.useFilesFeature, 'function')
     assert.equal(row.openFiles('/b/repo', 'repo'), true)
     assert.deepEqual(fixture.openedTabs, [{
       kind: T.FILES_KIND,
@@ -2682,7 +2732,49 @@ test('apply wires the project files remote, tab type, switcher slot, and Environ
     for (const effect of fixture.effects) {
       if (effect.cleanup) effect.cleanup()
     }
+    assert.equal(fixture.remoteContributionsDisposed, 1)
   }
+})
+
+test('apply guards project file opening by mounted session and disposes the remote contribution', async () => {
+  const withoutSidebar = makeApplyContext({ provideFilesRemote: true })
+  try {
+    plugin.apply(withoutSidebar.ctx)
+    await new Promise((resolve) => setImmediate(resolve))
+    const rowReg = withoutSidebar.registrations.find((entry) =>
+      entry.definition.name === 'conversation.session.panel.environment.row')
+    const row = rowReg.definition.inject('s1')
+    assert.equal(typeof row.useFilesFeature, 'function')
+    assert.equal(row.openFiles('/b/repo', 'repo'), false)
+  } finally {
+    for (const effect of withoutSidebar.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+  }
+  assert.equal(withoutSidebar.remoteContributionsDisposed, 1)
+
+  const background = makeApplyContext({
+    provideSidebar: true,
+    provideFilesRemote: true,
+    mountedSession: 's2',
+  })
+  try {
+    plugin.apply(background.ctx)
+    await new Promise((resolve) => setImmediate(resolve))
+    const actionReg = background.registrations.find((entry) =>
+      entry.definition.name === 'sidebar.right.tab.files.actions')
+    const actionFace = actionReg.definition.inject('s1')
+    assert.equal(actionFace.openProjectFiles('/b/repo', 'repo'), false)
+    const rowReg = background.registrations.find((entry) =>
+      entry.definition.name === 'conversation.session.panel.environment.row')
+    assert.equal(rowReg.definition.inject('s1').openFiles('/b/repo', 'repo'), false)
+    assert.deepEqual(background.openedTabs, [])
+  } finally {
+    for (const effect of background.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+  }
+  assert.equal(background.remoteContributionsDisposed, 1)
 })
 
 test('apply binds configForms that appear after startup and filters hidden projects', async () => {

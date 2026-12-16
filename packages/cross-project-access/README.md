@@ -61,21 +61,26 @@ wait while the Host config form is still loading; manually clicking
 
 ## Project files
 
-Every project row also has a **View files** action. The header of the built-in
-Files page gains a **Switch project** selector for the same projects. Both open
-the right Sidebar's **Project files** page and switch its file tree to the
-chosen project root in place, without creating a Session or changing the
-Session's workspace, working directory, or permissions.
+When the right Sidebar and files plugins are available, every project row also
+has a **View files** icon action. The header of the built-in Files page gains a
+**Switch project** selector for the same projects. Both open the right
+Sidebar's **Project files** page and switch its file tree to the chosen project
+root, without creating a Session or changing the Session's workspace, working
+directory, or permissions.
 
 The project selector lists the Session's Environment projects: registered
 workspaces and unregistered Git roots. Hidden projects are omitted. File rows
 open through the normal preview tabs; directory rows expand with one-level
-listings, and the page has a manual **Refresh** action.
+listings, hidden dotfiles are shown dimmed, and the page has a manual
+**Refresh** action. Failures show localized messages in the tree. Switching
+projects from the page selector is in-memory for that tab; after a full page
+reload the tab returns to the project in its open parameters.
 
 The Host only lists the current workspace root, registered workspace roots, or
-Git roots that contain a path accessed by the Session. Listing is read-only
-and bounded to 1,000 entries per directory. The page requires the right Sidebar
-and files plugins; if the listing service is unavailable it shows an error
+Git roots that contain a path accessed by the Session, and rejects symlinked
+directories that resolve outside the root. Listing is read-only and bounded to
+1,000 entries per directory. The page requires the right Sidebar and files
+plugins; if the listing service or file tree is unavailable it shows an error
 instead of files.
 
 ## Limitations
@@ -97,4 +102,4 @@ instead of files.
 - Prompt records live in this browser's `localStorage`. Another browser or
   cleared storage prompts again, while hiding follows the Host settings.
 - Project files are read-only, do not watch the filesystem, and must be
-  refreshed manually; the tree has no search box.
+  refreshed manually; the tree has no search box and no show-hidden toggle.

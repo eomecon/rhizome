@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCrossProjectFilesService } from '../index.js'
@@ -112,6 +112,28 @@ test('crossProjectFiles rejects unlisted roots, outside paths, relative paths, a
     await assert.rejects(service.list('s1', 'relative', 'relative'), /absolute/)
     await assert.rejects(service.list('missing', repo, repo), /session/)
     await assert.rejects(service.list('s1', repo, ''), /absolute/)
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('crossProjectFiles does not follow symlinks outside the allowed project root', async () => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'cpa-files-')))
+  try {
+    const repo = join(base, 'repo')
+    const outside = join(base, 'outside')
+    await mkdir(join(repo, '.git'), { recursive: true })
+    await mkdir(outside, { recursive: true })
+    await writeFile(join(outside, 'secret.txt'), 'secret')
+    await symlink(outside, join(repo, 'link'), 'dir')
+    const { ctx } = makeHostContext({
+      root: join(base, 'current'),
+      accesses: [{ path: join(repo, 'a.txt'), access: 'read' }],
+    })
+    const service = createCrossProjectFilesService(ctx)
+    const listing = await service.list('s1', repo, repo)
+    assert.equal(listing.entries.find((entry) => entry.name === 'link')?.type, 'other')
+    await assert.rejects(service.list('s1', repo, join(repo, 'link')), /outside/)
   } finally {
     await rm(base, { recursive: true, force: true })
   }

@@ -150,7 +150,8 @@ Host 入口以 `export async function apply(ctx)` 注册 projection：
   - 已注册工作区根，且至少一个 `accesses` 路径位于该根下；
   - Git 根（含 `.git` 目录或文件），且至少一个 `accesses` 路径位于该根下。
   其余根返回错误；`dir` 必须在根内；相对路径、NUL、非目录和不可读目录返回错误。
-- 不修改文件，不改变会话工作区或权限；读取使用 Node `fs.promises`，单层最多 1,000 项，超出时按名称排序后截断并标记 `truncated`；符号链接目标用于分类；支持请求取消检查。
+- 不修改文件，不改变会话工作区或权限；读取使用 Node `fs.promises`，单层最多 1,000 项，超出时按名称排序后截断并标记 `truncated`；支持请求取消检查。
+- 根和请求目录分别用 `realpath` 解析后仍须满足包含关系；解析到根目录之外的符号链接目录在列表中分类为 `other`，展开时直接拒绝，防止越过允许项目根。
 - 失败以普通错误返回；Client 在项目文件面板内显示错误文本，不影响 Environment 行和注册提示。
 
 ## 5. Client 端：分类与控制器
@@ -248,7 +249,7 @@ Client 入口返回 `{ inject, apply }`：
   - 已注册工作区：显示工作区标题、缩写路径（`ctx.remote.$host.home` 可用时把 home 缩写为 `~`，否则显示完整路径）、访问标签“只读”或“读写”。
   - 未注册 git 项目：显示目录名、缩写路径、访问标签、“未注册”标记；当 `remote.workspace` 和 `shell.overlay` 可用时显示“注册为工作区”文本按钮，点击重新打开确认窗。
   - 项目行在屏蔽可用时还显示“屏蔽”文本按钮；屏蔽写入 Host 配置后该行消失，并阻止对应项目的注册确认窗。
-  - 项目行在右侧边栏服务可用时还显示“查看文件”文本按钮；点击打开/切换到右侧边栏“项目文件”页并定位到该项目。
+  - 项目行在右侧边栏服务和文件页服务可用（`filesUi.available`）时还显示“查看文件”图标按钮（带项目名 `aria-label`）；点击打开/切换到右侧边栏“项目文件”页并定位到该项目。侧边栏服务不可用时按钮不渲染。
   - 非项目路径不渲染任何行。
   - 每行的 `title`/悬停说明包含“按工具调用参数统计的尝试访问”。
 - 存在被屏蔽项目且 `shell.overlay` 可用时，末尾显示一行弱化的“已屏蔽 N 项”，带“管理”文本按钮；`configForms` 不可用或不可写时按钮隐藏或禁用。点击后打开屏蔽管理对话框，列出被屏蔽项目并逐项提供“取消屏蔽”。
@@ -293,14 +294,14 @@ Client 入口返回 `{ inject, apply }`：
 
 - Client 手写最小 `crossProjectFiles/list` Remote contribution，在 `apply` 的 effect 中通过 `ctx.remote.$mount(...)` 挂载并随插件卸载释放；`filesTransport` store 状态为 `loading` / `ready` / `unavailable`，列表调用前检查该状态。服务不可用或挂载失败时面板显示本地化错误。
 - 右侧边栏注册新页签类型：kind 为 `cross-project-files`，id 为 `@eomecon/dsh-cross-project-access/files`，标题“项目文件”/“Project files”；页签 body 通过 `ctx.slots.inject('sidebar.right.pane.tab', ...)` 注册；在 `sidebar.right.tab.files.actions` 注册内置文件页头部的项目切换器。
-- Environment 行的“查看文件”和内置文件页切换器都调用 `ctx.sidebarRight.openTab('cross-project-files', { params: { root, name } })`；同类页签在同一 pane 内去重并更新 `navigation.params`/`revision`，页签 body 依据参数和 revision 切换项目根。
+- Environment 行的“查看文件”和内置文件页切换器都调用 `ctx.sidebarRight.openTab('cross-project-files', { params: { root, name } })`，打开前检查当前屏幕 Session 与入口 Session 一致；同类页签在同一 pane 内去重并更新 `navigation.params`/`revision`，页签 body 依据参数和 revision 切换项目根。
 - 页签 body：
   - 顶部项目下拉列出当前 Session 控制器的 `registered` 与 `git` 项目（屏蔽项已过滤），当前根不在列表时补一个选项；选择项目后在同一页签内切换根目录。
   - 提供“刷新”按钮；不监听文件系统变更。
-  - 通过 `renderFactorySlot('sidebar.files.tree', input)` 复用 DSH 原生文件树；目录展开按需调用 `crossProjectFiles/list` 获取单层列表，缓存到当前根代数内；切换根目录或卸载时丢弃过期结果并取消请求。
+  - 通过 `renderFactorySlot('sidebar.files.tree', input, { fallback })` 复用 DSH 原生文件树；Factory 缺失时渲染本地化不可用提示；目录展开按需调用 `crossProjectFiles/list` 获取单层列表，缓存到当前根代数内；切换根目录或卸载时丢弃过期结果并取消请求。
   - 文件点击使用 `dsh-resource://file/session/<sessionId>/<绝对路径>` 地址调用 `tab.actions.openResource`，由现有预览类型读取文件；不改变会话工作区。
 - 项目文件 manager 以 `(sessionId, tabId)` 为键保存 `root`、`title`、扁平 `entries`、`expanded`、`directories` 状态、`navigationRevision`、请求代数与错误；`open`/`toggleDirectory`/`refresh`/`dispose` 全部可单测。面板状态在页签重新挂载时保留；外部 navigation revision 变化时按新参数切换根。
-- 隐藏文件（点开头）作为 `hidden` 行弱化显示；目录加载失败在对应目录行显示错误；根加载失败时显示错误且不清除项目选择器。
+- 隐藏文件（点开头）总是作为 `hidden` 行弱化显示，不提供隐藏开关；目录加载失败在对应目录行显示本地化错误；根加载失败时显示错误且不清除项目选择器。界面提供 `role="status"`/`aria-live` 状态与加载时的 `aria-busy`。
 - 该功能只读，不提供文件搜索、编辑或文件系统 watch。
 
 ## 7. 错误处理
@@ -314,7 +315,7 @@ Client 入口返回 `{ inject, apply }`：
   - 工作区快照未就绪或处于错误：按 5.4 门禁处理，不基于不完整列表分类或弹窗。
   - `remote.directoryPicker` 缺失或返回 `directory-picker/unavailable`：按 5.5 降级。
   - Host 配置表单不可用、不可写或写入失败：屏蔽控件隐藏/禁用，管理对话框内显示错误；不影响项目显示与注册提示。
-  - `crossProjectFiles/list` 不可用、挂载失败、根/路径校验失败、目录不存在或不可读：项目文件面板显示错误，不影响 Environment 行、屏蔽和注册提示；列表请求按页签代数丢弃过期结果，卸载时中止。
+  - `crossProjectFiles/list` 不可用、挂载失败、根/路径校验失败、目录不存在或不可读：项目文件面板将已知 Host 错误映射为本地化错误（未知错误使用通用失败提示，不直接展示内部前缀），不影响 Environment 行、屏蔽和注册提示；列表请求按页签代数丢弃过期结果，卸载时中止。
   - 路径级目录列表失败：不中断其他路径的分类。
   - `remote.workspaceFiles` 失败：不影响 `.git` 目录检测。
   - 注册失败：留在对话框内，不关闭、不写提示记录，不清空其他外部项目。
@@ -335,7 +336,7 @@ Client 入口返回 `{ inject, apply }`：
 10. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示；屏蔽列表则保存在 Host 设置中，跨浏览器共享。
 11. **分类开销**：每次影响输入的投影或工作区变化都会重新列出候选目录，首版不做跨代数缓存。
 12. **屏蔽依赖 Host 配置表单**：未组合设置插件或配置表单不可用时，用户无法通过界面屏蔽项目；屏蔽只隐藏展示和注册提示，不改变权限或工具行为。
-13. **项目文件只读且依赖右侧边栏**：未组合 `sidebarRight`/`sidebarRightTabs` 或文件树 Factory 时不显示项目文件入口；面板不监听文件系统变更，只能手动刷新，也没有搜索、编辑或写文件能力。
+13. **项目文件只读且依赖右侧边栏**：未组合 `sidebarRight`/`sidebarRightTabs` 时不显示项目文件入口；文件树 Factory 缺失时显示不可用提示；面板不监听文件系统变更，只能手动刷新，也没有搜索、编辑或写文件能力；点开头的隐藏文件总是弱化显示。
 14. **项目文件列表的根限制**：Host 只允许当前工作区、已注册工作区或包含当前会话已访问路径的 Git 根；如果客户端传入其他外部目录会被拒绝。单个目录层最多返回 1,000 项，超出时标记截断。
 
 ## 9. 测试计划
@@ -395,8 +396,8 @@ Client 入口返回 `{ inject, apply }`：
   - 会话切换使用独立控制器且缓存隔离；插件卸载时取消请求、取消订阅、清理对话框和缓存；
   - 界面状态：`remoteSkipped` 与 `truncated` 行；条目总数 6 时不折叠（放不下的行数为 1，少于 2），7 条时折叠为前 5 条加“还有 2 个”控件；`connection/reset` 后 home 到达使 `~` 缩写更新；尝试访问说明出现在悬停文本中。
   - 非项目路径不显示任何行；Host 配置表单加载中暂不弹窗；屏蔽项目后行与确认窗消失，排队/当前（非忙碌）对话框被跳过且不写提示记录；取消屏蔽后条目恢复；管理对话框列出、逐项取消屏蔽、写入失败显示错误、Escape/遮罩关闭；配置表单缺失时屏蔽控件隐藏且项目显示照常。
-  - Host 项目文件列表：仅允许当前工作区、注册工作区（包含已访问路径）和含 `.git` 的 Git 根；目录越界、相对路径、未知会话、非目录和非注册根被拒绝；返回排序后的文件/目录条目和截断标志。
-  - Client 项目文件：Remote contribution 手动挂载/卸载；项目文件页签类型、页签 body、内置文件页头切换器和 Environment 查看文件按钮注册；manager 加载/展开/刷新/错误/旧代数丢弃/卸载取消；页面项目下拉、树打开文件地址和刷新按钮；无项目时切换器返回空。
+  - Host 项目文件列表：仅允许当前工作区、注册工作区（包含已访问路径）和含 `.git` 的 Git 根；目录越界、相对路径、未知会话、非目录、非注册根和解析到根外的符号链接被拒绝；返回排序后的文件/目录条目和截断标志。
+  - Client 项目文件：Remote contribution 手动挂载/卸载及 descriptor 字段校验；项目文件页签类型、页签 body、内置文件页头切换器和 Environment 查看文件按钮注册（侧边栏缺失时按钮不显示）；manager 加载/展开/刷新/错误映射/旧代数丢弃/卸载取消；页面项目下拉、树 fallback、树打开文件地址和刷新按钮；无项目时切换器返回空；非当前屏幕 Session 不打开页签。
 
 ### 9.4 包级检查
 

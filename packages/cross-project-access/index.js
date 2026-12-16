@@ -6,7 +6,7 @@
  * live in the Client half.
  */
 import path from 'node:path'
-import { lstat, readdir, stat } from 'node:fs/promises'
+import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 
@@ -298,6 +298,18 @@ async function listProjectDirectory(ctx, sessionId, rootValue, dirValue, signal,
     throw new Error('cross-project-files: root is not an allowed project root')
   }
   throwIfAborted(signal)
+  let realRoot
+  let realDir
+  try {
+    realRoot = await realpath(root)
+    realDir = await realpath(dir)
+  } catch {
+    throw new Error('cross-project-files: directory is unavailable')
+  }
+  if (!sameOrInside(realRoot, realDir)) {
+    throw new Error('cross-project-files: path is outside the project root')
+  }
+  throwIfAborted(signal)
   let directoryStat
   try {
     directoryStat = await stat(dir)
@@ -328,8 +340,13 @@ async function listProjectDirectory(ctx, sessionId, rootValue, dirValue, signal,
       type = 'file'
     } else if (dirent.isSymbolicLink()) {
       try {
-        const target = await stat(fullPath)
-        type = target.isDirectory() ? 'directory' : target.isFile() ? 'file' : 'other'
+        const targetReal = await realpath(fullPath)
+        if (!sameOrInside(realRoot, targetReal)) {
+          type = 'other'
+        } else {
+          const target = await stat(fullPath)
+          type = target.isDirectory() ? 'directory' : target.isFile() ? 'file' : 'other'
+        }
       } catch {
         type = 'other'
       }

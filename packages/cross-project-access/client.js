@@ -50,6 +50,12 @@ window.__ModuleLoader__.load({
       'files.noProjects': '没有可查看的项目',
       'files.switchProject': '切换项目…',
       'files.loadFailed': '无法加载目录。',
+      'files.errorPath': '路径无效。',
+      'files.errorOutside': '路径不在项目目录内。',
+      'files.errorNotAllowed': '当前会话不能查看该项目的文件。',
+      'files.errorUnavailable': '项目目录不可用或无法读取。',
+      'files.errorNotDirectory': '目标不是目录。',
+      'files.treeUnavailable': '文件树组件不可用。',
     }
 
     const en = {
@@ -90,6 +96,12 @@ window.__ModuleLoader__.load({
       'files.noProjects': 'No projects available',
       'files.switchProject': 'Switch project…',
       'files.loadFailed': 'Unable to list this directory.',
+      'files.errorPath': 'This path is invalid.',
+      'files.errorOutside': 'This path is outside the project.',
+      'files.errorNotAllowed': 'This project cannot be browsed for this session.',
+      'files.errorUnavailable': 'The project directory is unavailable or unreadable.',
+      'files.errorNotDirectory': 'This path is not a directory.',
+      'files.treeUnavailable': 'The file tree component is unavailable.',
     }
 
     const CSS = `
@@ -115,7 +127,7 @@ window.__ModuleLoader__.load({
 .dsh-cpa-trailing {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: none;
   margin-left: auto;
 }
@@ -131,6 +143,8 @@ window.__ModuleLoader__.load({
 }
 .dsh-cpa-action:hover { text-decoration: underline; }
 .dsh-cpa-action:disabled { cursor: not-allowed; opacity: 0.4; text-decoration: none; }
+.dsh-cpa-icon-action { display: inline-flex; align-items: center; padding: 0 2px; }
+.dsh-cpa-icon-action svg { display: block; }
 .dsh-cpa-note { color: var(--dsw-alias-label-tertiary); font-size: 12px; }
 .dsh-cpa-list {
   list-style: none;
@@ -210,6 +224,17 @@ window.__ModuleLoader__.load({
   font-family: var(--ds-font-family-code);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.dsh-cpa-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .dsh-cpa-root {
   pointer-events: auto;
@@ -992,7 +1017,21 @@ window.__ModuleLoader__.load({
       }
 
       function errorText(error) {
-        if (error && typeof error.message === 'string' && error.message.trim() !== '') return error.message
+        if (error && error.code === 'cross-project-files/unavailable') {
+          return typeof t === 'function' ? t('files.unavailable') : 'Project files are currently unavailable.'
+        }
+        const message = error && typeof error.message === 'string' ? error.message : ''
+        const keys = {
+          'cross-project-files: session is unavailable': 'files.unavailable',
+          'cross-project-files: path must be absolute': 'files.errorPath',
+          'cross-project-files: path is outside the project root': 'files.errorOutside',
+          'cross-project-files: root is not an allowed project root': 'files.errorNotAllowed',
+          'cross-project-files: directory is unavailable': 'files.errorUnavailable',
+          'cross-project-files: path is not a directory': 'files.errorNotDirectory',
+          'cross-project-files: directory could not be read': 'files.errorUnavailable',
+        }
+        const key = keys[message]
+        if (key !== undefined) return typeof t === 'function' ? t(key) : key
         return typeof t === 'function' ? t('files.loadFailed') : 'Unable to list this directory.'
       }
 
@@ -1877,6 +1916,20 @@ window.__ModuleLoader__.load({
       return h('svg', common, h('path', { d: 'M2 4h4l1.2 1.5H14v6.5H2z' }))
     }
 
+    function cpaFilesIcon() {
+      return h('svg', {
+        width: 16,
+        height: 16,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      }, h('path', { d: 'M4 2.5h5l3 3v8H4z M9 2.5v3h3' }))
+    }
+
     function renderNote(key, text) {
       return h('div', { key: key, 'data-session-panel-row': '' },
         h('span', { 'data-row-part': 'body' },
@@ -1896,15 +1949,18 @@ window.__ModuleLoader__.load({
         trailing.push(h('button', {
           key: 'files',
           type: 'button',
-          className: 'dsh-cpa-action',
+          className: 'dsh-cpa-action dsh-cpa-icon-action',
+          title: t('action.viewFiles'),
+          'aria-label': t('action.viewFiles') + ': ' + row.title,
           onClick: () => openFiles(row.rawPath, row.title),
-        }, t('action.viewFiles')))
+        }, cpaFilesIcon()))
       }
       if (typeof suppress === 'function') {
         trailing.push(h('button', {
           key: 'suppress',
           type: 'button',
           className: 'dsh-cpa-action',
+          'aria-label': t('action.suppress') + ': ' + row.title,
           disabled: suppressDisabled === true,
           onClick: () => suppress(row.rawPath),
         }, t('action.suppress')))
@@ -1914,6 +1970,7 @@ window.__ModuleLoader__.load({
           key: 'register',
           type: 'button',
           className: 'dsh-cpa-action',
+          'aria-label': t('action.register') + ': ' + row.title,
           onClick: () => openRegister(row.rawPath, row.title),
         }, t('action.register')))
       }
@@ -1942,6 +1999,7 @@ window.__ModuleLoader__.load({
         t,
         renderFactorySlot,
         openFiles,
+        useFilesFeature,
         useSuppression,
         suppress: suppressProject,
         openSuppressManager,
@@ -1950,6 +2008,10 @@ window.__ModuleLoader__.load({
       const suppression = typeof useSuppression === 'function'
         ? useSuppression((value) => value)
         : null
+      const filesFeature = typeof useFilesFeature === 'function'
+        ? useFilesFeature((value) => value)
+        : null
+      const filesAvailable = filesFeature === null || filesFeature.available === true
       React.useEffect(() => {
         attach()
         return () => detach()
@@ -1977,7 +2039,7 @@ window.__ModuleLoader__.load({
           t,
           canRegister: snapshot.canRegister,
           openRegister,
-          openFiles,
+          openFiles: filesAvailable ? openFiles : undefined,
           suppress: canSuppress ? suppressProject : undefined,
           suppressDisabled: suppression !== null && suppression.busy === true,
         }))
@@ -2252,11 +2314,26 @@ window.__ModuleLoader__.load({
         : (requestedRoot !== '' ? treePath(requestedRoot) : '')
       const optionProjects = projects.slice()
       if (root !== '' && !optionProjects.some((project) => project.root === root)) {
+        const fallbackName = tabState && tabState.root === root
+          && typeof tabState.title === 'string' && tabState.title !== ''
+          ? tabState.title
+          : (root === treePath(requestedRoot) && requestedName !== ''
+            ? requestedName
+            : baseName(root))
         optionProjects.unshift({
           root,
-          name: requestedName !== '' ? requestedName : baseName(root),
+          name: fallbackName,
         })
       }
+      const loadingDirectory = tabState && tabState.directories
+        ? Object.values(tabState.directories).some((value) => value && value.loading === true)
+        : transportStatus === 'ready' && root !== ''
+      let liveMessage = ''
+      if (transportStatus === 'loading') liveMessage = t('files.loading')
+      else if (transportStatus !== 'ready') liveMessage = t('files.unavailable')
+      else if (root === '') liveMessage = optionProjects.length === 0 ? t('files.noProjects') : t('files.choose')
+      else if (tabState && typeof tabState.error === 'string' && tabState.error !== '') liveMessage = tabState.error
+      else if (loadingDirectory) liveMessage = t('files.loading')
       const options = []
       if (root === '') {
         options.push(h('option', { key: 'none', value: '' },
@@ -2268,7 +2345,12 @@ window.__ModuleLoader__.load({
       }
       return h(React.Fragment, null,
         h('style', { key: 'style' }, CSS),
-        h('div', { key: 'page', className: 'dsh-cpa-files-page' },
+        h('div', {
+          key: 'page',
+          className: 'dsh-cpa-files-page',
+          'aria-busy': transportStatus === 'loading' || loadingDirectory,
+        },
+          h('p', { className: 'dsh-cpa-sr-only', role: 'status', 'aria-live': 'polite' }, liveMessage),
           h('div', { key: 'header', className: 'dsh-cpa-files-header' },
             h('span', { key: 'label', className: 'dsh-cpa-files-label' }, t('files.project')),
             h('select', {
@@ -2287,18 +2369,19 @@ window.__ModuleLoader__.load({
               key: 'refresh',
               type: 'button',
               className: 'dsh-cpa-files-refresh',
-              disabled: transportStatus !== 'ready' || root === '',
+              disabled: transportStatus !== 'ready' || root === '' || loadingDirectory,
               onClick: () => {
                 if (typeof refresh === 'function') refresh(tab.id)
               },
             }, t('files.refresh'))),
           h('div', { key: 'body', className: 'dsh-cpa-files-body' },
             transportStatus === 'loading'
-              ? h('p', { className: 'dsh-cpa-files-status' }, t('files.loading'))
+              ? h('p', { className: 'dsh-cpa-files-status', role: 'status' }, t('files.loading'))
               : transportStatus !== 'ready'
-                ? h('p', { className: 'dsh-cpa-files-status' }, t('files.unavailable'))
+                ? h('p', { className: 'dsh-cpa-files-status', role: 'status' }, t('files.unavailable'))
                 : root === ''
-                  ? h('p', { className: 'dsh-cpa-files-status' }, t('files.choose'))
+                  ? h('p', { className: 'dsh-cpa-files-status', role: 'status' },
+                    optionProjects.length === 0 ? t('files.noProjects') : t('files.choose'))
                   : h(React.Fragment, null,
                     h('div', { className: 'dsh-cpa-files-root' }, root),
                     typeof renderFactorySlot === 'function'
@@ -2327,6 +2410,8 @@ window.__ModuleLoader__.load({
                           if (panel && panel.isFloating) tab.actions.openResource(address)
                           else tab.actions.openResource(address, { paneId: panel ? panel.id : undefined })
                         },
+                      }, {
+                        fallback: h('p', { className: 'dsh-cpa-files-status' }, t('files.treeUnavailable')),
                       })
                       : null))))
     }
@@ -2342,7 +2427,8 @@ window.__ModuleLoader__.load({
           key: 'select',
           className: 'dsh-cpa-files-switch',
           value: '',
-          'aria-label': t('files.project'),
+          'aria-label': t('files.switchProject'),
+          title: t('files.switchProject'),
           onChange: (event) => {
             const value = event && event.target ? event.target.value : ''
             const project = projects.find((item) => item.root === value)
@@ -2407,6 +2493,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'cross-project-access.locale')
         const suppression = createSuppressionManager({ form: null })
         const filesTransport = createStore({ status: 'loading' })
+        const filesUi = createStore({ available: false })
         const listProjectDirectory = async (sessionId, root, dir, signal) => {
           if (filesTransport.get().status !== 'ready') {
             return {
@@ -2541,8 +2628,12 @@ window.__ModuleLoader__.load({
           const sidebarRight = scope.sidebarRight
           const sidebarRightTabs = scope.sidebarRightTabs
           if (!sidebarRight || !sidebarRightTabs) return
-          openFilesTab = (sessionId, root, name) => {
+          const openForSession = (sessionId, root, name) => {
             if (typeof sidebarRight.openTab !== 'function') return false
+            const mounted = sidebarRight.mounted && typeof sidebarRight.mounted.getSnapshot === 'function'
+              ? sidebarRight.mounted.getSnapshot()
+              : undefined
+            if (mounted !== undefined && mounted !== sessionId) return false
             try {
               sidebarRight.openTab(FILES_KIND, { params: { root, name } })
               return true
@@ -2550,6 +2641,12 @@ window.__ModuleLoader__.load({
               return false
             }
           }
+          openFilesTab = openForSession
+          filesUi.set({ available: true })
+          scope.effect(() => () => {
+            if (openFilesTab === openForSession) openFilesTab = null
+            filesUi.set({ available: false })
+          }, 'cross-project-access.project-files-ui')
           scope.effect(() => sidebarRightTabs.register({
             id: FILES_TAB_ID,
             kind: FILES_KIND,
@@ -2627,6 +2724,7 @@ window.__ModuleLoader__.load({
           inject: (sessionId) => ({
             ...controllerOf(sessionId).face(),
             useSuppression: (selector) => useStore(suppression.store, selector),
+            useFilesFeature: (selector) => useStore(filesUi, selector),
             suppress: (root) => suppression.suppress(root),
             unsuppress: (root) => suppression.unsuppress(root),
             openSuppressManager: () => suppression.openManage(),
