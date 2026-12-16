@@ -68,7 +68,9 @@ Session or changing the Session's workspace, working directory, or permissions.
 
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree
-on the right. The project selector lists the Session's Environment projects:
+on the right. The right file tree appears as soon as the dialog opens, while
+the left side stays blank until a file is selected. The project selector lists
+the Session's Environment projects:
 registered workspaces and unregistered Git roots; hidden projects are omitted.
 Clicking a file opens or activates its tab and reads paged UTF-8 text with line
 numbers, a wrap toggle, and a **Load more** control for long files. Binary or

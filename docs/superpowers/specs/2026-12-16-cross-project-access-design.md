@@ -294,7 +294,7 @@ Client 入口返回 `{ inject, apply }`：
 
 - Client 手写最小 `crossProjectFiles/list` Remote contribution，在 `apply` 的 effect 中通过 `ctx.remote.$mount(...)` 挂载并随插件卸载释放；`filesTransport` store 状态为 `loading` / `ready` / `unavailable`，列表调用前检查该状态。服务不可用或挂载失败时弹窗显示本地化错误。
 - 大型弹窗通过 `shell.overlay` 注册，id 为 `cross-project-access.files-modal`，组件为 `ProjectFilesModalHost` / `ProjectFilesModal`。Environment 行的“查看文件”和内置 Files 页 `sidebar.right.tab.files.actions` 的项目切换器调用同一个 `openProjectFiles(sessionId, root, name)` 打开弹窗并加载目录；不再注册右侧边栏 `cross-project-files` 页签类型和页签 body。右侧边栏只在“在预览中打开”时用于打开内置文件预览页签。
-- 弹窗尺寸为 `min(1500px, 96vw)` × `min(940px, 92vh)`；顶部有项目下拉、根路径、刷新和关闭按钮；左侧为文件标签栏、当前文件路径条和代码区，右侧为约 300px 的文件树。点击遮罩或按 Escape 关闭并归还焦点；弹窗使用 `role="dialog"`、`aria-modal`、焦点循环、`aria-live` 状态和 `aria-busy`。
+- 弹窗尺寸为 `min(1500px, 96vw)` × `min(940px, 92vh)`；顶部有项目下拉、根路径、刷新和关闭按钮；左侧为文件标签栏、当前文件路径条和代码区，右侧为约 300px 的文件树。弹窗打开后立即加载并显示右侧文件树；未选中文件时左侧保持空白（不显示标签栏、文件栏或提示文案），选中文件后才显示标签和代码。点击遮罩或按 Escape 关闭并归还焦点；弹窗使用 `role="dialog"`、`aria-modal`、焦点循环、`aria-live` 状态和 `aria-busy`。
 - 项目下拉列出当前 Session 控制器的 `registered` 与 `git` 项目（屏蔽项已过滤），当前根不在列表时用 `title`/路径末段补一个选项；选择项目后重载新树并清空当前打开的文件标签。
 - 文件树复用 `renderFactorySlot('sidebar.files.tree', input, { fallback })`；Factory 缺失时显示本地化不可用提示。目录展开按需调用 `crossProjectFiles/list` 获取单层列表，缓存到当前根代数内；切换项目或卸载时丢弃过期结果并取消请求。活动文件作为 `current` 传入以高亮行；隐藏文件（点开头）总是作为 `hidden` 行弱化显示，不提供隐藏开关。
 - 文件视图 manager 持有 `sessionId`、打开标签列表、活动文件、每个文件的 `text`/`lines`/`loading`/`error`/`eof`/`nextOffset` 以及自动换行状态。点击文件调用 `openFile(sessionId, path, name)`，通过 `remote.workspaceFiles.read(sessionId, path, { offset }, signal)` 读取第一页；长文件在底部提供“加载更多”，读取下一页并追加；切换已有标签不重复读取；刷新按钮重新加载树和活动文件；关闭标签/弹窗/切换项目时取消在途读取并清理标签。

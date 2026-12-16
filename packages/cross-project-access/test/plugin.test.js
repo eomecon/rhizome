@@ -2690,6 +2690,59 @@ test('ProjectFilesModal renders an IDE layout with tabs, code lines, and actions
   assert.deepEqual(calls.loadMore, [['/b/repo/a.txt']])
 })
 
+test('ProjectFilesModal leaves the left side blank until a file is selected', () => {
+  const element = T.ProjectFilesModal({
+    state: { open: true, sessionId: 's1', root: '/b/repo', title: 'repo' },
+    treeState: {
+      root: '/b/repo',
+      title: 'repo',
+      entries: [{ path: '/b/repo/a.txt', name: 'a.txt', kind: 'file' }],
+      directories: { '/b/repo': {} },
+      expanded: [],
+      error: null,
+    },
+    viewerState: { sessionId: 's1', tabs: [], activePath: null, files: {}, wrap: false },
+    transport: { status: 'ready' },
+    useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
+    openProject() {},
+    close() {},
+    refresh() {},
+    toggleDirectory() {},
+    openFile() {},
+    closeFile() {},
+    setActiveFile() {},
+    loadMoreFile() {},
+    reloadFile() {},
+    setWrap() {},
+    openInPreview() {},
+    canOpenPreview() { return false },
+    t: tf,
+    renderFactorySlot(name, input) {
+      return { type: 'tree', name, input, props: {} }
+    },
+  })
+  assert.equal(
+    findNodes(element, (node) => node.props.className === 'dsh-cpa-ide-tabs').length,
+    0,
+  )
+  assert.equal(
+    findNodes(element, (node) => node.props.className === 'dsh-cpa-ide-filebar').length,
+    0,
+  )
+  assert.equal(
+    findNodes(element, (node) => node.props.className === 'dsh-cpa-ide-empty').length,
+    0,
+  )
+  assert.equal(
+    textOf(findNodes(element, (node) => node.props.className === 'dsh-cpa-ide-editor')[0]),
+    '',
+  )
+  assert.equal(
+    findNodes(element, (node) => node.props.className === 'dsh-cpa-ide-explorer').length,
+    1,
+  )
+})
+
 test('apply wires the project files remote, IDE modal, switcher slot, and Environment action', async () => {
   const fixture = makeApplyContext({
     provideSidebar: true,

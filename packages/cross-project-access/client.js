@@ -56,7 +56,6 @@ window.__ModuleLoader__.load({
       'files.treeUnavailable': '文件树组件不可用。',
       'files.close': '关闭',
       'files.closeTab': '关闭文件',
-      'files.empty': '从左侧选择文件查看代码',
       'files.wrap': '自动换行',
       'files.loadMore': '加载更多',
       'files.retry': '重试',
@@ -114,7 +113,6 @@ window.__ModuleLoader__.load({
       'files.treeUnavailable': 'The file tree component is unavailable.',
       'files.close': 'Close',
       'files.closeTab': 'Close file',
-      'files.empty': 'Choose a file on the left to view its code',
       'files.wrap': 'Wrap',
       'files.loadMore': 'Load more',
       'files.retry': 'Retry',
@@ -2994,7 +2992,7 @@ window.__ModuleLoader__.load({
       const tabs = Array.isArray(viewer.tabs) ? viewer.tabs : []
       let editor
       if (activeFile === null || activeFile === undefined) {
-        editor = h('div', { className: 'dsh-cpa-ide-empty' }, t('files.empty'))
+        editor = null
       } else if (activeFile.loading && activeFile.text === '') {
         editor = h('div', { className: 'dsh-cpa-ide-empty' }, h('p', { role: 'status' }, t('files.loading')))
       } else if (activeFile.error && activeFile.text === '') {
@@ -3089,7 +3087,8 @@ window.__ModuleLoader__.load({
               }, cpaCloseIcon())),
             h('div', { key: 'body', className: 'dsh-cpa-ide-body' },
               h('section', { key: 'main', className: 'dsh-cpa-ide-main' },
-                h('div', { key: 'tabs', className: 'dsh-cpa-ide-tabs' },
+                tabs.length > 0
+                  ? h('div', { key: 'tabs', className: 'dsh-cpa-ide-tabs' },
                   h('div', { key: 'tablist', className: 'dsh-cpa-ide-tablist' },
                     ...tabs.map((path) => {
                       const file = viewer.files ? viewer.files[path] : undefined
@@ -3125,7 +3124,8 @@ window.__ModuleLoader__.load({
                         'aria-label': t('files.wrap'),
                         onClick: () => { if (typeof setWrap === 'function') setWrap(viewer.wrap !== true) },
                       }, t('files.wrap'))
-                      : null)),
+                      : null))
+                  : null,
                 activeFile !== null && activeFile !== undefined
                   ? h('div', { key: 'filebar', className: 'dsh-cpa-ide-filebar' },
                     h('span', { className: 'dsh-cpa-ide-filepath', title: activeFile.path }, activeFile.path),
