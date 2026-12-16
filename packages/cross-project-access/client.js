@@ -59,6 +59,7 @@ window.__ModuleLoader__.load({
       'files.pinTabHint': '双击固定标签',
       'files.markdownSource': '查看源码',
       'files.markdownPreview': '预览 Markdown',
+      'files.shortcutLabel': '工作区文件',
       'files.wrap': '自动换行',
       'files.loadMore': '加载更多',
       'files.retry': '重试',
@@ -119,6 +120,7 @@ window.__ModuleLoader__.load({
       'files.pinTabHint': 'Double-click to keep this tab',
       'files.markdownSource': 'View source',
       'files.markdownPreview': 'Preview Markdown',
+      'files.shortcutLabel': 'Workspace files',
       'files.wrap': 'Wrap',
       'files.loadMore': 'Load more',
       'files.retry': 'Retry',
@@ -4183,6 +4185,18 @@ window.__ModuleLoader__.load({
           if (info === null) return false
           return openProjectFiles(sessionId, info.root, info.title)
         }
+        const openWorkspaceForCurrentSession = () => {
+          const current = modalStore.get()
+          if (current.open === true) return true
+          const sidebarRight = sidebarRightOf()
+          const mounted = sidebarRight && sidebarRight.mounted
+            && typeof sidebarRight.mounted.getSnapshot === 'function'
+            ? sidebarRight.mounted.getSnapshot()
+            : undefined
+          const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
+          if (typeof sessionId !== 'string' || sessionId === '') return false
+          return openSessionWorkspace(sessionId)
+        }
         ctx.effect(() => {
           const targets = collectShortcutTargets()
           if (targets.length === 0) {
@@ -4197,25 +4211,13 @@ window.__ModuleLoader__.load({
               timer = null
             }
           }
-          const openForCurrentSession = () => {
-            const current = modalStore.get()
-            if (current.open === true) return true
-            const sidebarRight = sidebarRightOf()
-            const mounted = sidebarRight && sidebarRight.mounted
-              && typeof sidebarRight.mounted.getSnapshot === 'function'
-              ? sidebarRight.mounted.getSnapshot()
-              : undefined
-            const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
-            if (typeof sessionId !== 'string' || sessionId === '') return false
-            return openSessionWorkspace(sessionId)
-          }
           const onKeyDown = (event) => {
             if (pending) {
               if (isWorkspaceFilesCommand(event)) {
                 clearPending()
                 if (typeof event.preventDefault === 'function') event.preventDefault()
                 if (typeof event.stopPropagation === 'function') event.stopPropagation()
-                openForCurrentSession()
+                openWorkspaceForCurrentSession()
                 return
               }
               if (isWorkspaceFilesPrefix(event)) {
@@ -4250,6 +4252,38 @@ window.__ModuleLoader__.load({
             }
           }
         }, 'cross-project-access.workspace-files-shortcut')
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['shortcuts'], (scope) => {
+            const shortcuts = scope && scope.shortcuts
+            if (!shortcuts || typeof shortcuts.register !== 'function') return
+            const register = () => shortcuts.register({
+              id: 'cross-project-access.workspaceFiles',
+              label: () => t('files.shortcutLabel'),
+              aliases: ['workspace files', 'project files', 'ide'],
+              defaults: {
+                'desktop:macos': { code: 'Comma', modifiers: ['primary', 'shift'] },
+                'desktop:windows': { code: 'Comma', modifiers: ['primary', 'shift'] },
+                'desktop:linux': { code: 'Comma', modifiers: ['primary', 'shift'] },
+                'web:macos': { code: 'Comma', modifiers: ['primary', 'shift'] },
+                'web:windows': { code: 'Comma', modifiers: ['primary', 'shift'] },
+                'web:linux': { code: 'Comma', modifiers: ['primary', 'shift'] },
+              },
+              regions: ['page', 'editable', 'terminal'],
+              modals: ['sidebar'],
+              resolve: (context) => {
+                if (context && context.modal !== null && context.modal !== undefined && context.modal !== 'sidebar') {
+                  return { status: 'blocked', reason: t('files.shortcutLabel') }
+                }
+                return { status: 'handled', run: () => { openWorkspaceForCurrentSession() } }
+              },
+            })
+            if (typeof scope.effect === 'function') {
+              scope.effect(register, 'cross-project-access.workspace-files-shortcut-command')
+            } else {
+              register()
+            }
+          })
+        }
         const closeProjectFiles = () => {
           const current = modalStore.get()
           modalStore.set({ ...current, open: false })

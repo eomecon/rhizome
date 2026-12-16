@@ -79,6 +79,11 @@ Ctrl/Cmd+B for its own bookmarks UI, use **Ctrl+Shift+E** then **P** (or
 for the focused page and its accessible same-origin frames, and does not
 require focus inside an input.
 
+The plugin also registers a standard DSH shortcut command, **Ctrl+Shift+,**
+ (**Cmd+Shift+,** on macOS), under **Settings → Shortcuts**. It is handled by
+DSH's own page-wide keyboard service (regardless of which element has focus)
+and can be rebound there if it still conflicts on your browser or system.
+
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree
 on the right. The right file tree appears as soon as the dialog opens, while

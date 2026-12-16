@@ -1887,6 +1887,7 @@ function makeApplyContext(options = {}) {
     deferConfigForms = false,
     provideSidebar = false,
     provideFilesRemote = false,
+    provideShortcuts = false,
     suppressed = [],
     workspaces = [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }],
     view = {
@@ -1906,6 +1907,7 @@ function makeApplyContext(options = {}) {
   const openedTabs = []
   const remoteContributions = []
   let remoteContributionsDisposed = 0
+  const shortcuts = []
   const form = options.configForm ?? fakeConfigForm(suppressed)
   const configFormsCalls = []
   const configFormsInjections = []
@@ -2025,6 +2027,17 @@ function makeApplyContext(options = {}) {
         && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
         callback({ ...ctx, sidebarRight, sidebarRightTabs })
       }
+      if (provideShortcuts && Array.isArray(services) && services.includes('shortcuts')) {
+        callback({
+          ...ctx,
+          shortcuts: {
+            register(command) {
+              shortcuts.push(command)
+              return () => {}
+            },
+          },
+        })
+      }
       return () => {}
     },
     on() { return () => {} },
@@ -2040,6 +2053,7 @@ function makeApplyContext(options = {}) {
   return {
     ctx, registrations, locales, effects, sessionsList, workspacesList, remotes, form, configFormsCalls,
     tabTypes, openedTabs, remoteContributions,
+    shortcuts,
     get remoteContributionsDisposed() { return remoteContributionsDisposed },
     enableConfigForms: invokeConfigForms,
     fireOverlayDispose() {
@@ -3079,6 +3093,43 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
       if (effect.cleanup) effect.cleanup()
     }
     assert.equal(fixture.remoteContributionsDisposed, 1)
+  }
+})
+
+test('apply registers a page-wide workspace files command with the shortcuts service', () => {
+  const fixture = makeApplyContext({
+    provideFilesRemote: true,
+    provideSidebar: true,
+    provideShortcuts: true,
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    assert.equal(fixture.shortcuts.length, 1)
+    const command = fixture.shortcuts[0]
+    assert.equal(command.id, 'cross-project-access.workspaceFiles')
+    assert.equal(command.label(), 'files.shortcutLabel')
+    assert.deepEqual(command.aliases, ['workspace files', 'project files', 'ide'])
+    for (const profile of [
+      'desktop:macos', 'desktop:windows', 'desktop:linux',
+      'web:macos', 'web:windows', 'web:linux',
+    ]) {
+      assert.deepEqual(command.defaults[profile], { code: 'Comma', modifiers: ['primary', 'shift'] })
+    }
+    assert.deepEqual(command.regions, ['page', 'editable', 'terminal'])
+    assert.deepEqual(command.modals, ['sidebar'])
+    assert.equal(command.resolve({ modal: 'settings' }).status, 'blocked')
+    const handled = command.resolve({ modal: null })
+    assert.equal(handled.status, 'handled')
+    handled.run()
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.id === 'cross-project-access.files-modal')
+    const modalFace = modalReg.definition.inject()
+    assert.equal(modalFace.useModal((value) => value).open, true)
+    assert.equal(modalFace.useModal((value) => value).root, '/a/proj')
+  } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
   }
 })
 
