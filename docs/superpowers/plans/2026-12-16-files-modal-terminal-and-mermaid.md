@@ -58,8 +58,9 @@ const coordinator = createModalTerminalCoordinator({
   bindLocale: () => t,
 })
 // coordinator.store.getSnapshot()/subscribe(listener)
-// surface: { sessionId, key, contentId, model, available, phase, error, component, theme, t }
-// methods: ensure(sessionId), restart(), close(), snapshot(), updateRetention(),
+// store snapshot: { sessionId, key, contentId, model, available, phase, error } (7 fields only)
+// coordinator-level accessors/methods: component/theme/t 通过 getTerminalComponent()/localeT() 和 themeStore 读取，
+// 不加入 store snapshot；methods: ensure(sessionId), restart(), close(), snapshot(), updateRetention(),
 //          setActive(sessionId | null), bindWebTerminals(service), getTerminalComponent(), localeT(), dispose()
 ```
 
@@ -76,8 +77,8 @@ const coordinator = createModalTerminalCoordinator({
   1. 首次 `ensure('s1')` 调用 `view('s1', key, contentId)`，快照 `phase === 'ready'`。
   2. 同一 session 再次 `ensure` 复用同一模型；不同 session 先 `close` 旧模型。
   3. `restart()` 先 close 再 view；`close()` 使用服务级 close。
-  4. `available` 三条件缺失时为 `unavailable`；服务/组件恢复且处于 active 时自动 `ensure`。
-  5. `updateRetention()` 在 `sidebarRight.openTabs` 不可读时跳过调用，不传 `[]`。
+  4. `available` 三条件缺失时为 `unavailable`；服务/组件恢复且处于 active 时自动 `ensure`；已有模型时谓词 true→false 必须通过服务级 close 关闭终端、清除模型、phase 变 `unavailable`、按缓存更新/释放保留，恢复 true 后在 active 状态自动 `ensure`。
+  5. `updateRetention()` 在 `sidebarRight.openTabs` 不可读时跳过调用，不传 `[]`；`webTerminals.view(...)` 抛错/拒绝时记录 `error` 并进入 `unavailable`，不保留模型。
   6. `snapshot()` 返回 `{ sessionId, key, contentId, model, available, phase, error }` 的完整形状；`setActive(sessionId)` 只记录当前终端视图的 session，**不调用 `ensure`**，`setActive(null)` 清除 active；首次 `ensure` 和 active 状态下可用性 false→true 才创建模型；`bindLocale()` 返回的 `localeT` 可用；`dispose()` 先通过服务级 `close` 关闭并清除当前模型，再恢复/释放监听，之后旧槽位/主题监听不再更新状态或调用 `ensure`，且卸载时的 `retainTabs` 调用不包含弹窗项。
   7. `isTerminalKeyTarget` 对 `[data-cpa-terminal]`、`[data-sidebar-terminal]`、`.xterm`、无 `closest`、null 和抛错目标的返回值。
   8. 固定 key/contentId 在正常 `close()` 后再次 `ensure` 调用 `view` 创建新模型；模拟刷新后已有绑定（fake `view` 返回已有模型）时复用既有绑定模型。
@@ -105,6 +106,7 @@ const coordinator = createModalTerminalCoordinator({
   - 服务不可用时不安装包装器；服务到达时安装。
   - 插件卸载时用最近缓存的侧栏终端页签调用一次 `retainTabs`，并在当前方法仍是本插件包装器时恢复原方法；弹窗终端关闭但插件仍运行时不恢复包装器。
   - webTerminals 消失时释放主题/槽位监听，服务重新到达时重新订阅；`ensure`/`close` 经协调器用过滤后的侧栏终端页签调用包装器，`openTabs` 不可读时保留缓存。
+  - 服务替换且弹窗当前在终端视图时，在新服务上用同一 key/contentId 创建新模型；当前在文件视图时只清除旧模型、不提前创建。
 - [ ] **Step 2: 运行测试确认失败**
   `node --test packages/cross-project-access/test/plugin.test.js`。
 - [ ] **Step 3: 实现 apply 接线**
@@ -129,10 +131,11 @@ const coordinator = createModalTerminalCoordinator({
   - `ProjectFilesModal` 顶部“文件/终端”按钮有 `aria-pressed`，默认文件视图；点击切换视图不丢失 `tabs`/`activePath`。
   - 终端视图下左侧主区域显示终端区域和提示文案，项目选择器/刷新/右侧文件树仍可见；文件树点击文件切回文件视图并调用 `openFile`。
   - 使用 fake terminal component 渲染：传入 `useTabInfo`、`useTerminal(key, selector?)`、`useTheme(selector)`、`view(key)` 函数、`t`；`view` 是函数并返回当前 model。
-  - 终端不可用/组件缺失显示本地化提示；有模型时切换文件视图不调用 `close`。
+  - 终端不可用/组件缺失显示本地化提示；有模型时切换文件视图不调用 `close`，并且终端组件子树/DOM 实际卸载、再次切回终端视图才重新挂载并复用同一模型。
   - 终端视图下项目选择器重载文件树并清空文件标签、保持终端视图且不重启终端；刷新按钮刷新文件树/活动文件而不重启终端、不切换视图。
   - 重新打开弹窗默认文件视图，首次进入终端才创建模型；终端面板有 `role="region"` 和本地化 `aria-label`；`useTabInfo().tab.actions.openTab('terminal', { replaceTab: true })` 触发 `restart()`；`useTerminal(key, selector)` 支持 selector；主题变化重渲染且 `useTheme` 在主题服务缺失时返回包含 `fontFamilies.terminal`、`fontSizes.terminal` 的回退快照。
   - 终端容器具有确定高度/`min-height: 0` 的布局约束（检查生成元素 className 和 CSS 字符串片段），终端视图下文件树仍保留。
+  - 主题 `active.colorScheme` 变化时终端包装组件重渲染并调用 `useTheme` 选择器；`useTheme` 在主题服务缺失时返回包含 `fontFamilies.terminal`、`fontSizes.terminal` 的回退快照。
   - Escape/Tab 目标在 `[data-cpa-terminal]`、`[data-sidebar-terminal]` 或 `.xterm` 内时不关闭弹窗、不拦截焦点循环；tmux 快捷监听对终端目标不调用 `preventDefault`/`stopPropagation`。
   - 终端内“新建终端”动作触发 `restart()`。
   - 弹窗关闭或 session 切换调用 `coordinator.close()`。
@@ -170,11 +173,11 @@ const coordinator = createModalTerminalCoordinator({
   - 断言生成的 `client.mermaid.js` 导出 `exports.renderMermaidSvg`；断言 `mermaid-entry.js` 和 `scripts/build-mermaid.mjs` 中不存在 `fetch(`、`XMLHttpRequest`、`import(` 网络 URL 或 `http://`/`https://` 字符串（不检查打包后的 Mermaid 库内部字符串）。
   运行 `node --test packages/cross-project-access/test/package.test.js`，确认失败。
 - [ ] **Step 2: 安装构建依赖并写入口**
-  使用 `mermaid` 与 `esbuild` 作为 devDependencies；`mermaid-entry.js` 导出 `renderMermaidSvg(source, id, colorScheme)`（`colorScheme` 取 `'dark' | 'default'`）：
-  - 源码长度上限固定为常量 `MAX_MERMAID_SOURCE = 100000` 字符；超限时拒绝且不调用 `mermaid.render`；测试验证该阈值。
+  先执行 `pnpm --filter @eomecon/dsh-cross-project-access add -D mermaid esbuild`（或等价地修改 package.json 后 `pnpm install`；若 pnpm 提示 esbuild 构建脚本批准，按 pnpm 提示处理），并提交更新后的根 `pnpm-lock.yaml`。使用 `mermaid` 与 `esbuild` 作为 devDependencies；`mermaid-entry.js` 导出 `renderMermaidSvg(source, id, colorScheme)`（`colorScheme` 取 `'dark' | 'default'`）：
+  - `client.js` 的渲染管理器统一持有 `MAX_MERMAID_SOURCE = 100000` 并在调用 renderer 前拒绝超限源码；`mermaid-entry.js` 也做同样的防御性上限，测试通过管理器断言超限时 renderer 不被调用。
   - 模块级串行 Promise 队列；
-  - `mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: theme === 'dark' ? 'dark' : 'default' })`；
-  - `mermaid.render(id, source)` 后做 SVG 主动内容清理（移除 script、`on*` 属性、`javascript:` href/src）并返回 SVG 字符串；
+  - `mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: colorScheme === 'dark' ? 'dark' : 'default' })`；
+  - `mermaid.render(id, source)` 后返回原始 SVG 字符串，主动内容清理统一在 `client.js` 的 `sanitizeMermaidSvg` 在插入 DOM 前执行（入口仍依赖 Mermaid 严格安全模式）；
   - 不依赖 React 或网络请求。
   - 构建脚本使用 esbuild 打包为 CJS，再包裹 DSH chunk 注册格式：
     `window.__ModuleLoader__.load({ id: '@eomecon/dsh-cross-project-access', chunk: 'client.mermaid.js', factory(require) { var module = { exports: {} }; var exports = module.exports; ...; return module.exports; } })`。
@@ -183,7 +186,7 @@ const coordinator = createModalTerminalCoordinator({
 - [ ] **Step 3: 生成 chunk 并验证**
   `pnpm --dir packages/cross-project-access run build:mermaid`；检查 `client.mermaid.js` 存在且 `node --check packages/cross-project-access/client.mermaid.js` 通过；运行 `node --test packages/cross-project-access/test/package.test.js`。
 - [ ] **Step 4: 提交**
-  `git add packages/cross-project-access/mermaid-entry.js packages/cross-project-access/scripts/build-mermaid.mjs packages/cross-project-access/client.mermaid.js packages/cross-project-access/package.json packages/cross-project-access/test/package.test.js && git commit -m "feat: bundle lazy mermaid renderer chunk"`。
+  `git add packages/cross-project-access/mermaid-entry.js packages/cross-project-access/scripts/build-mermaid.mjs packages/cross-project-access/client.mermaid.js packages/cross-project-access/package.json packages/cross-project-access/test/package.test.js pnpm-lock.yaml && git commit -m "feat: bundle lazy mermaid renderer chunk"`。
 
 ### Task 6: `renderMarkdown`、`MermaidBlock` 与懒加载渲染器
 
@@ -193,20 +196,20 @@ const coordinator = createModalTerminalCoordinator({
 
 - [ ] **Step 1: 写失败测试**
   在 `test/plugin.test.js` 覆盖：
-  - `renderMarkdown('```mermaid\ngraph TD\nA-->B\n```', 'md', { renderMermaidBlock(source, key) { ... } })` 调用回调并保留源码 key；`~~~mermaid` 同上；没有 `options.renderMermaidBlock` 时回退现有高亮 `pre`/`code`。
+  - `renderMarkdown('```mermaid\ngraph TD\nA-->B\n```', 'md', { renderMermaid(source, key) { ... } })` 调用回调并保留源码 key；`~~~mermaid` 同上；没有 `options.renderMermaid` 时回退现有高亮 `pre`/`code`。
   - 大小写不敏感的 `Mermaid` 围栏、信息串带额外 token 的 `mermaid title` 围栏；同一文档两个 Mermaid 块传给渲染器的 ID 不同。
   - 引用块内的 Mermaid 围栏递归透传 `options`。
   - `MermaidBlock`/`mermaidElement` 的 loading/ready/error 元素状态、`role="status"` / `role="alert"`、错误时回退代码、SVG 清理函数移除 script/事件属性/`javascript:`。
   - `mermaidElement({ status, source, svg, error, t })` 是 `MermaidBlock` 使用的纯元素构建函数：loading 返回带 `role="status"` 的本地化加载节点，ready 返回带 `role="img"`/本地化 `aria-label` 和 `dangerouslySetInnerHTML` 的 SVG 容器，error 返回 `role="alert"` 的本地化错误节点和源码 pre/code 回退；`MermaidBlock` 通过状态更新调用它。测试桩用 `require.async` fake、可控的 effect 捕获和该纯函数覆盖状态；错误节点只含本地化错误，不含 `error.message`/堆栈。
   - 渲染管理器：懒加载只调用一次 loader、chunk 加载失败/缺少 render 函数时拒绝、串行队列、过期结果/取消处理；成功返回已清理 SVG。
   - 默认没有 Mermaid 围栏时不会调用 `require.async('./client.mermaid.js')`。
-  - 错误 UI 只显示本地化错误文本，不包含内部 `error.message` 或堆栈；源码超过 `MAX_MERMAID_SOURCE` 时渲染器拒绝。
+  - 错误 UI 只显示本地化错误文本，不包含内部 `error.message` 或堆栈；渲染管理器对超过 `MAX_MERMAID_SOURCE` 的源码在调用 renderer 前拒绝；`createMermaidBlockController` 验证切换 source 后的过期结果丢弃、卸载 cancel、唯一渲染 ID、缺少 render prop 的 error 降级。
 - [ ] **Step 2: 运行测试确认失败**
   `node --test packages/cross-project-access/test/plugin.test.js`。
 - [ ] **Step 3: 实现 Markdown 集成**
-  - `renderMarkdown(text, keyPrefix = 'md', options)`：在围栏分支检测 `mermaid`（`info.toLowerCase()`）；有 `options.renderMermaidBlock` 时插入 `div.dsh-cpa-md-mermaid-block` 包裹回调结果，否则保留原高亮代码；引用递归透传 `options`。
-  - 新增 `sanitizeMermaidSvg(svg)`、`createMermaidRenderManager(deps)`（懒加载一次 + 串行队列 + 错误分类）、`mermaidElement({ status, source, svg, error, t })`（纯元素构建器）、`MermaidBlock`（props：`source`、`render`、`colorScheme`、`t`；内部 generation/cancel、唯一 id、loading/ready/error；SVG 用 `dangerouslySetInnerHTML: { __html: sanitize }`；错误回退高亮代码）。`MermaidBlock` 调用 `mermaidElement` 构建输出。
-  - 在 `apply` 内创建 `createMermaidRenderManager`，其 `loadRenderer` 通过 `require.async('./client.mermaid.js')` 懒加载并缓存，检查模块导出 `renderMermaidSvg`；缺失 `require.async`/模块/导出时拒绝。导出 `sanitizeMermaidSvg`、`createMermaidRenderManager`、`MermaidBlock`、`mermaidElement` 到 `__testing`。
+  - `renderMarkdown(text, keyPrefix = 'md', options)`：在围栏分支检测 `mermaid`（`info.toLowerCase()`）；有 `options.renderMermaid` 时插入 `div.dsh-cpa-md-mermaid-block` 包裹回调结果，否则保留原高亮代码；引用递归透传 `options`。
+  - 新增 `MAX_MERMAID_SOURCE = 100000`、`sanitizeMermaidSvg(svg)`（权威清理层：移除 script、`on*` 属性，处理 `href`/`xlink:href`/`src`/`style` 中的 `javascript:` 和危险 `url(...)`；测试覆盖这些向量）、`createMermaidBlockController({ render, onState })`（生成每个块唯一 ID、generation/cancel、丢弃过期结果、缺少 render 时进入 error）、`createMermaidRenderManager(deps)`（懒加载一次 + 串行队列 + 源码上限 + 错误分类）、`mermaidElement({ status, source, svg, error, t })`（纯元素构建器）、`MermaidBlock`（props：`source`、`render`、`colorScheme`、`t`；内部 controller、loading/ready/error；SVG 用 `dangerouslySetInnerHTML: { __html: sanitize }`；错误回退高亮代码）。`MermaidBlock` 调用 `mermaidElement` 构建输出。
+  - 在 `apply` 内创建 `createMermaidRenderManager`，其 `loadRenderer` 通过 `require.async('./client.mermaid.js')` 懒加载并缓存，检查模块导出 `renderMermaidSvg`；缺失 `require.async`/模块/导出时拒绝。导出 `MAX_MERMAID_SOURCE`、`sanitizeMermaidSvg`、`createMermaidBlockController`、`createMermaidRenderManager`、`MermaidBlock`、`mermaidElement` 到 `__testing`。
   - 新增中英文文案 `files.mermaidLoading`、`files.mermaidError`、`files.mermaidLabel`，并测试 zh/en 键集合一致；错误展示只使用本地化通用文案，不展示 Mermaid 内部错误信息/堆栈。
   - 在 `client.js` 中为 Mermaid 逻辑添加清晰分区注释（`mermaid sanitizer` / `mermaid render manager` / `mermaid block`），与终端协调器、文件视图代码分开。
 - [ ] **Step 4: 测试通过**
@@ -223,14 +226,14 @@ const coordinator = createModalTerminalCoordinator({
 - Modify: `packages/cross-project-access/README.zh.md`
 
 - [ ] **Step 1: 写失败测试**
-  - `ProjectFilesModal` 的 Markdown 预览传入 `renderMermaidBlock` 回调，Mermaid 围栏渲染 `MermaidBlock`；源码视图不调用 Mermaid loader。
-  - 名称与接线明确：`apply` 创建 `mermaidRenderManager`，通过 overlay inject 暴露 `renderMermaidSvg(source, id, colorScheme)`；`ProjectFilesModal` 构造 `renderMarkdown` 的 `options.renderMermaidBlock(source, key)` 回调，返回 `MermaidBlock` 元素并传入 `source`、`render: renderMermaidSvg`、`colorScheme`、`t`。测试断言 apply→modal host inject 暴露该函数，预览使用它，源码视图不调用。
-  - 主题从协调器主题快照的 `active.colorScheme` 提取为 `'dark'` 或 `'default'` 并传给 `MermaidBlock`；主题变化时重新渲染；测试断言暗色快照实际传 `'dark'` 给渲染函数。主题服务缺失时回退默认主题。
+  - `ProjectFilesModal` 的 Markdown 预览传入 `renderMermaid` 回调，Mermaid 围栏渲染 `MermaidBlock`；源码视图不调用 Mermaid loader。
+  - 名称与接线明确：`apply` 创建 `mermaidRenderManager`，通过 overlay inject 暴露 `renderMermaidSvg(source, id, colorScheme)`；`ProjectFilesModal` 构造 `renderMarkdown` 的 `options.renderMermaid(source, key)` 回调，返回 `MermaidBlock` 元素并传入 `source`、`render: renderMermaidSvg`、`colorScheme`、`t`。测试断言 apply→modal host inject 暴露该函数，预览使用它，源码视图不调用。
+  - 主题从协调器主题快照的 `active.colorScheme` 提取为 `'dark'` 或 `'default'` 并传给 `MermaidBlock`；测试显式模拟 `light → dark → light` 的主题变化，断言组件重渲染且 renderer 分别收到 `default`/`dark`/`default`；主题服务缺失时回退默认主题。
   - 错误 fallback：渲染失败时预览出现 `role="alert"` 的本地化错误和包含源码的 pre/code，且 Error message 不出现；现有 Markdown 快照回归。
 - [ ] **Step 2: 运行测试确认失败**
   `node --test packages/cross-project-access/test/plugin.test.js`。
 - [ ] **Step 3: 接入弹窗**
-  - 在 `apply` 的 overlay inject 增加 `renderMermaidSvg`；`ProjectFilesModalHost` 透传给 `ProjectFilesModal`。`ProjectFilesModal` 的 `markdownPreview` 分支调用 `renderMarkdown(activeFile.text, 'md', { renderMermaidBlock: (source, key) => h(MermaidBlock, { key: key, source, render: renderMermaidSvg, colorScheme: themeColorScheme, t }) })`；`themeColorScheme` 由协调器主题快照 `active.colorScheme === 'dark' ? 'dark' : 'default'` 计算。
+  - 在 `apply` 的 overlay inject 增加 `renderMermaidSvg`；`ProjectFilesModalHost` 透传给 `ProjectFilesModal`。`ProjectFilesModal` 的 `markdownPreview` 分支调用 `renderMarkdown(activeFile.text, 'md', { renderMermaid: (source, key) => h(MermaidBlock, { key: key, source, render: renderMermaidSvg, colorScheme: themeColorScheme, t }) })`；`themeColorScheme` 由协调器主题快照 `active.colorScheme === 'dark' ? 'dark' : 'default'` 计算。
   - 补充 Mermaid CSS：`.dsh-cpa-md-mermaid-block`、`.dsh-cpa-mermaid`、SVG `max-width: 100%`、loading/error 状态样式。
   - 主题从协调器快照读取；主题变化时组件重渲染；error 回退原有代码高亮。
 - [ ] **Step 4: 测试通过**
@@ -243,5 +246,5 @@ const coordinator = createModalTerminalCoordinator({
 - [ ] 运行 `pnpm test`，确认全部测试通过（含原有 123 个）。
 - [ ] 运行 `node --check packages/cross-project-access/client.js`、`node --check packages/cross-project-access/client.mermaid.js`、`node --check packages/cross-project-access/mermaid-entry.js`。
 - [ ] 用 `git show HEAD:packages/cross-project-access/client.js | grep -n "require("`（或 `git diff <plan-base>..HEAD -- packages/cross-project-access/client.js`）检查 `client.js` 没有引入除 `react` 外的运行时 `require`；Mermaid 只通过 `require.async('./client.mermaid.js')` 懒加载。
-- [ ] 检查插件 manifest、README、locale、发布文件列表一致；按流程重新加载插件。
+- [ ] 检查插件 manifest、README、locale、发布文件列表一致：运行 `node --test packages/cross-project-access/test/package.test.js`，并核对 `package.json` 的 `files` 与实际要发布的 `client.js`、`client.mermaid.js`、locale、README、LICENSE 一致；按流程重新加载插件。
 - [ ] 若环境提供 `plugin_manager`，禁用一个再启用 `include:cross-project-access`，确认没有加载错误；否则在最终报告中说明只完成了测试和源码验证。
