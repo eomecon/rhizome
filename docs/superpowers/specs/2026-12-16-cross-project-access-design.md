@@ -295,7 +295,7 @@ Client 入口返回 `{ inject, apply }`：
 - Client 手写最小 `crossProjectFiles/list` Remote contribution，在 `apply` 的 effect 中通过 `ctx.remote.$mount(...)` 挂载并随插件卸载释放；`filesTransport` store 状态为 `loading` / `ready` / `unavailable`，列表调用前检查该状态。服务不可用或挂载失败时弹窗显示本地化错误。
 - 大型弹窗通过 `shell.overlay` 注册，id 为 `cross-project-access.files-modal`，组件为 `ProjectFilesModalHost` / `ProjectFilesModal`。Environment 行的“查看文件”和内置 Files 页 `sidebar.right.tab.files.actions` 的项目切换器调用同一个 `openProjectFiles(sessionId, root, name)` 打开弹窗并加载目录；不再注册右侧边栏 `cross-project-files` 页签类型和页签 body。右侧边栏只在“在预览中打开”时用于打开内置文件预览页签。
 - `sidebar.right.tab.guide.entry` 以 key `@deepseek-ai/dsh-client-ui-sidebar-files` 注册自定义卡片 `ProjectFilesGuideCard`，替换内置“工作区文件”引导卡片；点击时用当前 Session 的 `view.root`（或工作区列表中的路径）和标题调用 `openProjectFiles`，失败时回退到 `tab.actions.openTab('files', { replaceTab: true })` 打开内置 Files 页。
-- `apply` 在 `window`（缺失时 `document`）上注册 capture 阶段 `keydown` 监听实现 tmux 风格前缀组合键：前缀为 `code === 'KeyB'`（Ctrl 或 Cmd 按下、不带 Alt/Shift）或备用 `code === 'KeyE'`/`'KeyX'`（Ctrl 或 Cmd + Shift、不带 Alt），非重复/非 composing 且未取消时消费该键并进入 1.2 秒等待；等待期间再按 `code === 'KeyP'`（不带 Alt，允许仍按住 Ctrl/Cmd）则消费并打开当前工作区弹窗，按其他键或再次按前缀则取消等待，超时自动清除。监听不检查目标元素类型，页面聚焦即可触发。打开时用右侧边栏当前显示 Session（缺失时回退到上次打开的 Session）调用 `openSessionWorkspace`；弹窗已打开时仅阻止默认行为，不重置当前标签。
+- `apply` 通过 `collectShortcutTargets` 在页面 window（缺失时 `document`）以及可访问的同源父窗口/frame 上注册 capture 阶段 `keydown` 监听，实现 tmux 风格前缀组合键：前缀为 `code === 'KeyB'`（Ctrl 或 Cmd 按下、不带 Alt/Shift）或备用 `code === 'KeyE'`/`'KeyX'`（Ctrl 或 Cmd + Shift、不带 Alt），非重复/非 composing 且未取消时消费该键并进入 1.2 秒等待；等待期间再按 `code === 'KeyP'`（不带 Alt，允许仍按住 Ctrl/Cmd）则消费并打开当前工作区弹窗，按其他键或再次按前缀则取消等待，超时自动清除。监听不检查目标元素类型，页面或同源 frame 聚焦即可触发。打开时用右侧边栏当前显示 Session（缺失时回退到上次打开的 Session）调用 `openSessionWorkspace`；弹窗已打开时仅阻止默认行为，不重置当前标签。
 - 弹窗尺寸为 `min(1500px, 96vw)` × `min(940px, 92vh)`；顶部有项目下拉、根路径、刷新和关闭按钮；左侧为文件标签栏、当前文件路径条和代码区，右侧为约 300px 的文件树。弹窗打开后立即加载并显示右侧文件树；未选中文件时左侧保持空白（不显示标签栏、文件栏或提示文案），选中文件后才显示标签和代码。点击遮罩或按 Escape 关闭并归还焦点；弹窗使用 `role="dialog"`、`aria-modal`、焦点循环、`aria-live` 状态和 `aria-busy`。
 - 项目下拉列出当前 Session 控制器的 `registered` 与 `git` 项目（屏蔽项已过滤），当前根不在列表时用 `title`/路径末段补一个选项；选择项目后重载新树并清空当前打开的文件标签。
 - 文件树复用 `renderFactorySlot('sidebar.files.tree', input, { fallback })`；Factory 缺失时显示本地化不可用提示。目录展开按需调用 `crossProjectFiles/list` 获取单层列表，缓存到当前根代数内；切换项目或卸载时丢弃过期结果并取消请求。活动文件作为 `current` 传入以高亮行；隐藏文件（点开头）总是作为 `hidden` 行弱化显示，不提供隐藏开关。
@@ -398,7 +398,7 @@ Client 入口返回 `{ inject, apply }`：
   - 界面状态：`remoteSkipped` 与 `truncated` 行；条目总数 6 时不折叠（放不下的行数为 1，少于 2），7 条时折叠为前 5 条加“还有 2 个”控件；`connection/reset` 后 home 到达使 `~` 缩写更新；尝试访问说明出现在悬停文本中。
   - 非项目路径不显示任何行；Host 配置表单加载中暂不弹窗；屏蔽项目后行与确认窗消失，排队/当前（非忙碌）对话框被跳过且不写提示记录；取消屏蔽后条目恢复；管理对话框列出、逐项取消屏蔽、写入失败显示错误、Escape/遮罩关闭；配置表单缺失时屏蔽控件隐藏且项目显示照常。
   - Host 项目文件列表：仅允许当前工作区、注册工作区（包含已访问路径）和含 `.git` 的 Git 根；目录越界、相对路径、未知会话、非目录、非注册根和解析到根外的符号链接被拒绝；返回排序后的文件/目录条目和截断标志。
-  - Client 项目文件：Remote contribution 手动挂载/卸载及 descriptor 字段校验；IDE 弹窗、内置文件页头切换器、工作区文件引导卡片和 Environment 查看文件按钮注册（overlay 缺失时按钮不显示）；引导卡片点击打开当前工作区弹窗，失败回退内置 Files 页；Ctrl+B / Cmd+B 前缀后再按 P 打开当前工作区弹窗，单独按键或按其他键取消，弹窗已打开时不重置标签；树 manager 加载/展开/刷新/错误映射/旧代数丢弃/卸载取消；文件视图 manager 分页读取/加载更多/预览标签复用/固定标签/关闭/错误映射；弹窗渲染项目下拉、文件树、代码行号/语法高亮、自动换行、Markdown 预览/源码切换、刷新/关闭/预览按钮；无项目时切换器返回空。
+  - Client 项目文件：Remote contribution 手动挂载/卸载及 descriptor 字段校验；IDE 弹窗、内置文件页头切换器、工作区文件引导卡片和 Environment 查看文件按钮注册（overlay 缺失时按钮不显示）；引导卡片点击打开当前工作区弹窗，失败回退内置 Files 页；Ctrl+B / Cmd+B 前缀后再按 P 打开当前工作区弹窗，单独按键或按其他键取消，弹窗已打开时不重置标签；同源父窗口/frame 目标收集；树 manager 加载/展开/刷新/错误映射/旧代数丢弃/卸载取消；文件视图 manager 分页读取/加载更多/预览标签复用/固定标签/关闭/错误映射；弹窗渲染项目下拉、文件树、代码行号/语法高亮、自动换行、Markdown 预览/源码切换、刷新/关闭/预览按钮；无项目时切换器返回空。
 
 ### 9.4 包级检查
 

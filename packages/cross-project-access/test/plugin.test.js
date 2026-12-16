@@ -3082,6 +3082,20 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
   }
 })
 
+test('shortcut target collection includes same-origin parents and frames', () => {
+  const makeWindow = () => ({ addEventListener() {}, frames: [], parent: null })
+  const top = makeWindow()
+  const middle = makeWindow()
+  const leaf = makeWindow()
+  top.parent = top
+  middle.parent = top
+  leaf.parent = middle
+  top.frames = [middle]
+  middle.frames = [leaf]
+  const targets = T.collectShortcutTargets(leaf)
+  assert.deepEqual(targets, [leaf, middle, top])
+})
+
 test('workspace files shortcut uses a tmux-style Ctrl/Cmd+B prefix then P', () => {
   const prefix = (overrides = {}) => ({
     code: 'KeyB',

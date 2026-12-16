@@ -76,7 +76,8 @@ untouched. You may keep Ctrl/Cmd held while pressing P. If the browser captures
 Ctrl/Cmd+B for its own bookmarks UI, use **Ctrl+Shift+E** then **P** (or
 **Cmd+Shift+E** then **P** on macOS), or **Ctrl+Shift+X** then **P**
 (**Cmd+Shift+X** then **P**), as the fallback prefix. The listener is global
-for the focused page and does not require focus inside an input.
+for the focused page and its accessible same-origin frames, and does not
+require focus inside an input.
 
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree

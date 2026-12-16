@@ -1342,6 +1342,46 @@ window.__ModuleLoader__.load({
       return event.altKey !== true
     }
 
+    function collectShortcutTargets(root) {
+      const start = root !== undefined
+        ? root
+        : (typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+          ? window
+          : (typeof document !== 'undefined' ? document : null))
+      const targets = []
+      const seen = new Set()
+      const visit = (target) => {
+        if (!target || seen.has(target)) return
+        seen.add(target)
+        try {
+          if (typeof target.addEventListener === 'function') targets.push(target)
+        } catch {
+          return
+        }
+        try {
+          if (target.parent && target.parent !== target) visit(target.parent)
+        } catch {
+          // Cross-origin parent access is not available.
+        }
+        try {
+          const frames = target.frames
+          if (frames) {
+            for (let i = 0; i < frames.length; i++) {
+              try {
+                visit(frames[i])
+              } catch {
+                // Skip frames whose globals are not accessible.
+              }
+            }
+          }
+        } catch {
+          // Cross-origin frames are not walkable.
+        }
+      }
+      visit(start)
+      return targets
+    }
+
     function projectFilesFromSnapshot(snapshot) {
       const projects = []
       const seen = new Set()
@@ -3884,6 +3924,7 @@ window.__ModuleLoader__.load({
       sessionFileAddress,
       isWorkspaceFilesPrefix,
       isWorkspaceFilesCommand,
+      collectShortcutTargets,
       projectFilesFromSnapshot,
       projectFilesTabKey,
       createProjectFilesManager,
@@ -4143,10 +4184,8 @@ window.__ModuleLoader__.load({
           return openProjectFiles(sessionId, info.root, info.title)
         }
         ctx.effect(() => {
-          const target = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
-            ? window
-            : (typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null)
-          if (target === null) {
+          const targets = collectShortcutTargets()
+          if (targets.length === 0) {
             return () => {}
           }
           let pending = false
@@ -4199,10 +4238,16 @@ window.__ModuleLoader__.load({
               }, 1200)
             }
           }
-          target.addEventListener('keydown', onKeyDown, true)
+          for (const target of targets) target.addEventListener('keydown', onKeyDown, true)
           return () => {
             clearPending()
-            target.removeEventListener('keydown', onKeyDown, true)
+            for (const target of targets) {
+              try {
+                target.removeEventListener('keydown', onKeyDown, true)
+              } catch {
+                // The target went away with its frame.
+              }
+            }
           }
         }, 'cross-project-access.workspace-files-shortcut')
         const closeProjectFiles = () => {
