@@ -182,3 +182,40 @@ test('Windows rules compare paths case-insensitively and dedupe case variants', 
   state = host.foldEvent(state, call('write', { file_path: 'D:\\other\\X.TXT' }, 3), 'win32')
   assert.deepEqual(state.view.accesses, [{ path: 'd:\\Other\\x.txt', access: 'write' }])
 })
+
+test('apply registers crossProjectAccess with versioned schemas and a stable wire view', async () => {
+  let captured
+  const ctx = {
+    sessionProjections: {
+      async register(definition) {
+        captured = definition
+        return { async dispose() {} }
+      },
+    },
+  }
+  await host.apply(ctx)
+  assert.equal(host.inject.includes('sessionProjections'), true)
+  assert.equal(captured.key, 'crossProjectAccess')
+  assert.equal(captured.stateVersion, 1)
+  assert.equal(captured.wire.summary, false)
+  const state = captured.init({ cwd: '/a/proj' }, 1)
+  assert.equal(captured.stateSchema.parse(state).view.root, '/a/proj')
+  assert.equal(captured.wire.viewSchema.parse(captured.wire.view(state)).root, '/a/proj')
+  const next = captured.apply(state, {
+    seq: 1,
+    type: 'tool/call',
+    data: { name: 'read', arguments: JSON.stringify({ file_path: '/b/x' }) },
+  })
+  assert.deepEqual(captured.wire.view(next).accesses, [{ path: '/b/x', access: 'read' }])
+})
+
+test('apply rejects when projection registration rejects', async () => {
+  const ctx = {
+    sessionProjections: {
+      register: async () => {
+        throw new Error('registration failed')
+      },
+    },
+  }
+  await assert.rejects(host.apply(ctx), /registration failed/)
+})

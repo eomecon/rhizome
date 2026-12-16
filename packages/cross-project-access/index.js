@@ -178,3 +178,41 @@ export function foldEvent(state, event, platform = process.platform) {
   if (!changed) return state
   return { ...state, view: { ...state.view, accesses, truncated } }
 }
+
+const accessSchema = z.object({
+  path: z.string(),
+  access: z.enum(['read', 'write']),
+})
+
+const viewSchema = z.object({
+  root: z.string().nullable(),
+  accesses: z.array(accessSchema),
+  truncated: z.boolean(),
+  remoteSkipped: z.boolean(),
+})
+
+const stateSchema = z.object({
+  inherited: z.number().int().nonnegative(),
+  cwd: z.string().nullable(),
+  remote: z.boolean(),
+  view: viewSchema,
+})
+
+/**
+ * Register the session projection. The awaited registration makes a rejected
+ * registration fail plugin activation instead of leaving a half-active plugin.
+ */
+export async function apply(ctx) {
+  await ctx.sessionProjections.register({
+    key: 'crossProjectAccess',
+    stateVersion: 1,
+    stateSchema,
+    init: (header, inherited) => initState(header, inherited, process.platform),
+    apply: (state, event) => foldEvent(state, event, process.platform),
+    wire: {
+      viewSchema,
+      view: (state) => state.view,
+      summary: false,
+    },
+  })
+}
