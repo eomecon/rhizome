@@ -1,4 +1,4 @@
-# 跨项目访问可见性、文件浏览与终端弹窗插件设计
+# 跨项目访问可见性、文件浏览、终端与 Markdown 图表插件设计
 
 日期：2026-12-16
 状态：已确认
@@ -16,8 +16,9 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 5. 用户可以按项目根目录屏蔽项目；屏蔽列表保存在 Host 配置中，同一 Host 下的浏览器共享，并支持在 Environment 中管理恢复。
 6. 提供覆盖在应用上的大型项目文件弹窗，只读浏览当前会话的外部项目文件和 Markdown/代码内容（6.5，已实现）。
 7. 在项目文件弹窗中增加“文件 / 终端”视图切换，扩展同一弹窗为当前会话工作区的单终端视图；右侧边栏原有终端保留（6.6，新增增量）。
+8. 在项目文件弹窗的 Markdown 预览中渲染 ```mermaid 围栏代码块为 Mermaid 图表；其他 Markdown 场景不变（6.7，新增增量）。
 
-实现计划只覆盖 6.6 终端视图增量及 5.1/5.5/6.3/7/9.3/9.4/10 的依赖、文案、清单和测试更新；本规格 1–4、6.1–6.5 的现有行为是回归约束，不在本次增量中重写。
+实现计划覆盖 6.6 终端视图和 6.7 Mermaid 渲染两个增量及 5.1/5.5/6.3/7/9.3/9.4/10 的依赖、文案、清单和测试更新；本规格 1–4、6.1–6.5 的现有行为是回归约束，不在本次增量中重写。
 
 访问统计口径是**尝试访问**：以 `tool/call` 事件的参数为准，不等待执行结果。调用后续成功、失败、被沙箱或审批拒绝，都会显示，因为用户需要知道模型尝试访问了什么。界面中每行的悬停说明注明“按工具调用参数统计的尝试访问”。
 
@@ -30,6 +31,7 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 - 不跟踪远端 execution host 上的访问（见限制）。
 - 不计入 fork 继承的旧前缀（见 4.3）。
 - 文件视图不提供编辑、写入或文件系统监听；终端视图只复用现有终端能力，不改变终端权限、沙箱或工作区，也不提供多终端或按文件项目切换 cwd。
+- 不把 Mermaid 渲染接入聊天消息或其他 DSH Markdown 场景，也不在浏览器运行时从网络/CDN 加载 Mermaid。
 
 ## 2. 术语
 
@@ -315,7 +317,7 @@ Client 入口返回 `{ inject, apply }`：
 - 项目下拉列出当前 Session 控制器的 `registered` 与 `git` 项目（屏蔽项已过滤），当前根不在列表时用 `title`/路径末段补一个选项；选择项目后重载新树并清空当前打开的文件标签。
 - 文件树复用 `renderFactorySlot('sidebar.files.tree', input, { fallback })`；Factory 缺失时显示本地化不可用提示。目录展开按需调用 `crossProjectFiles/list` 获取单层列表，缓存到当前根代数内；切换项目或卸载时丢弃过期结果并取消请求。活动文件作为 `current` 传入以高亮行；隐藏文件（点开头）总是作为 `hidden` 行弱化显示，不提供隐藏开关。
 - 文件视图 manager 持有 `sessionId`、打开标签列表、活动文件、每个文件的 `text`/`lines`/`loading`/`error`/`eof`/`nextOffset`/`preview` 以及自动换行状态。点击文件调用 `openFile(sessionId, path, name)`，通过 `remote.workspaceFiles.read(sessionId, path, { offset }, signal)` 读取第一页；新文件复用唯一的 `preview: true` 预览标签并替换其位置，已打开的文件直接激活；双击树中的文件（500ms 内两次打开）或双击标签调用 `pinFile(path)` 将预览转为独立标签；标签栏用斜体区分预览标签。长文件在底部提供“加载更多”，读取下一页并追加；切换已有标签不重复读取；刷新按钮重新加载树和活动文件；关闭标签/弹窗/切换项目时取消在途读取并清理标签。
-- 代码区使用等宽字体、行号、可选自动换行和轻量语法高亮：按扩展名/围栏语言映射到 JavaScript/TypeScript、JSON、CSS、HTML、Shell、Python、Go、Rust、Java/C、YAML/TOML、SQL、Ruby、PHP 等，使用字符扫描器标记注释、字符串、数字、关键字、函数、标签/属性、标点和运算符；未识别语言退化为普通文本。Markdown 文件默认渲染标题、段落、列表/任务列表、引用、行内代码、粗体/斜体/删除线、安全链接/图片、围栏代码块（带语法高亮）、表格和分隔线，并通过文件栏按钮在预览与源码视图间切换；原始 HTML 和相对图片地址不会注入/渲染。非文本/二进制/缺失/过大的文件把 Remote 错误映射为本地化错误，提供“重试”和（右侧边栏可用时）“在预览中打开”，后者用 `sidebarRight.openResource(sessionFileAddress(sessionId, path))` 打开 DSH 内置预览页签。
+- 代码区使用等宽字体、行号、可选自动换行和轻量语法高亮：按扩展名/围栏语言映射到 JavaScript/TypeScript、JSON、CSS、HTML、Shell、Python、Go、Rust、Java/C、YAML/TOML、SQL、Ruby、PHP 等，使用字符扫描器标记注释、字符串、数字、关键字、函数、标签/属性、标点和运算符；未识别语言退化为普通文本。Markdown 文件默认渲染标题、段落、列表/任务列表、引用、行内代码、粗体/斜体/删除线、安全链接/图片、围栏代码块（带语法高亮）、表格和分隔线，并通过文件栏按钮在预览与源码视图间切换；原始 HTML 和相对图片地址不会注入/渲染。语言为 `mermaid` 的围栏在预览模式按 6.7 渲染为图表，源码模式仍显示原始代码。非文本/二进制/缺失/过大的文件把 Remote 错误映射为本地化错误，提供“重试”和（右侧边栏可用时）“在预览中打开”，后者用 `sidebarRight.openResource(sessionFileAddress(sessionId, path))` 打开 DSH 内置预览页签。
 - 树状态 manager 以 `(sessionId, 'modal')` 为键保存 `root`、`title`、扁平 `entries`、`expanded`、`directories`、请求代数与错误；`open`/`toggleDirectory`/`refresh`/`dispose` 可单测。
 - 弹窗文件视图不创建 Session，不改变会话工作区或权限；文件视图只读，不监听文件系统变更，不提供编辑或搜索。终端视图运行在当前会话已有的工作区和沙箱/权限边界内，可能通过 shell 命令写入文件，这是原有终端能力而非文件视图新增的写能力。
 
@@ -349,6 +351,15 @@ Client 入口返回 `{ inject, apply }`：
 - 窗口保留：内置终端插件每次订阅 `sidebarRight.openTabs` 变化都会用仅含侧栏终端页签的列表调用 `webTerminals.retainTabs(...)`，全量替换并会释放未列出的终端 hold；仅靠后订阅再合并会在订阅顺序变化时丢失弹窗终端的 hold。为保证确定性，插件在 `webTerminals` 可用时包装其实例的 `retainTabs` 方法并**在插件生命周期内保持包装**（与 UI 可用性谓词无关）：包装器保存当时的 `retainTabs` 引用和接收者，接收调用方传入的页签列表，在协调器存在当前弹窗终端模型时同步追加弹窗合成项 `{ sessionId, tabId: key, contentId, kind: 'terminal' }` 后调用原始方法；没有弹窗终端时原样转发。包装器在 `webTerminals` 服务到达时安装。**恢复规则统一为：在服务替换、服务消失或插件卸载时，仅当当前方法仍是本插件的包装器时才恢复原方法；若已有其他插件在本包装器之上继续包装，则不覆盖当前方法，只清除协调器状态使本包装器变为直通，避免破坏外层链；保留原函数的 `this` 接收者和返回值。** 服务被替换/消失时按上述生命周期处理。创建弹窗终端时用当前侧栏终端页签调用一次（经包装器）；关闭弹窗终端时**不恢复包装器**，只清除协调器中的模型引用并用最近缓存的侧栏终端页签（当前可读则刷新缓存）调用一次 `retainTabs`，包装器按“无弹窗终端”原样转发以释放 hold；下次创建终端仍复用同一包装器。插件卸载时按统一恢复规则处理，并用最近缓存的侧栏终端页签调用一次。该方法包装是受控兼容层，卸载或服务替换时必须正确处理叠层。
 - 键盘隔离：弹窗的 Escape/焦点循环监听在事件目标位于 `[data-cpa-terminal]`、`[data-sidebar-terminal]` 或 `.xterm` 内时直接放行，`Tab`/`Shift+Tab` 和 `Escape` 交给终端；自定义 tmux 前缀监听同样放行这些终端目标。终端内提示文案说明“终端运行在当前会话工作区，切换项目只影响文件浏览”。
 
+### 6.7 Markdown 预览中的 Mermaid 渲染
+
+- 范围仅限项目文件弹窗的 Markdown 预览。`renderMarkdown(text, keyPrefix, options)` 增加可选的第三参数 `options`；围栏信息（`info` 的首个 token，大小写不敏感）为 `mermaid` 时：若 `options.renderMermaid` 是函数则调用 `options.renderMermaid(source, key)` 生成块内容；否则退回现有带语法高亮的 `pre`/`code` 渲染。Markdown 引用等递归调用必须透传 `options`。源码视图（`markdownSource === true`）仍显示原有代码视图，不触发 Mermaid 加载。
+- 新增 `MermaidBlock` React 组件，接收 `source`、`renderMermaid(source, id)`（或等价注入的渲染函数）、主题依赖和本地化 `t`。组件状态为 `loading` / `ready` / `error`：`loading` 显示本地化加载文案（`role="status"`）；`ready` 将 Mermaid 生成的 SVG 插入独占容器（容器带本地化 `aria-label`）；`error` 显示本地化错误（`role="alert"`）并回退显示原围栏的代码高亮内容。组件用递增 generation/取消标记丢弃卸载后或新一次渲染的过期结果；每个块使用唯一渲染 ID。多个块的渲染通过模块级串行队列执行，避免 Mermaid 全局渲染状态并发冲突。
+- 懒加载与构建：`client.js` 在首次需要渲染 Mermaid 时调用 `require.async('./client.mermaid.js')`，不包含 Mermaid 围栏的 Markdown 不加载该 chunk。`mermaid-entry.js` 通过 esbuild 打包生成 `client.mermaid.js`，生成文件必须以 DSH 包内 chunk 格式注册：`window.__ModuleLoader__.load({ id: '@eomecon/dsh-cross-project-access', chunk: 'client.mermaid.js', factory(require) { ... return module.exports } })`，并导出渲染函数。构建脚本位于 `scripts/build-mermaid.mjs`，开发依赖为 `mermaid` 和 `esbuild`；生成文件提交到仓库并列入 `package.json` 的 `files`。chunk 加载失败或模块缺少渲染函数时按错误/回退处理，不回退到网络加载。
+- Mermaid 安全与主题：初始化固定 `startOnLoad: false`、`securityLevel: 'strict'`、`suppressErrorRendering: true`，限制过大的图表源码；渲染出的 SVG 在插入 DOM 前移除脚本节点、事件处理属性和 `javascript:` 链接等主动内容，标签文本不以原始 HTML 注入（Markdown 渲染器本身仍不注入原始 HTML）。图表主题从可选 `theme` 服务及 `theme/change` 事件读取当前明暗主题，服务缺失时使用默认主题；主题变化时处于预览中的图表重渲染。新增 `ctx.on('theme/change', ...)` 监听随 Mermaid 组件/插件卸载释放；Mermaid 渲染不发起网络请求。
+- 文案：在 `crossProjectAccess` 命名空间新增中英文的 Mermaid 加载中、渲染失败、图表标签等文案；失败时不把 Mermaid 内部错误堆栈直接展示给用户。
+- 测试：`renderMarkdown` 识别 `mermaid` 围栏（含大小写和 `~~~` 围栏）、透传 `options`、无回调时回退高亮代码块、引用内围栏递归透传；`MermaidBlock` 覆盖 loading→ready、语法/渲染错误回退、chunk 加载失败、过期异步结果丢弃、唯一 ID、主题变化重渲染、SVG 主动内容清理；`client.js` 默认不加载 Mermaid chunk，只有遇到 Mermaid 围栏才调用 `require.async('./client.mermaid.js')`；不涉及 Mermaid 的现有 Markdown 快照测试保持通过。
+
 ## 7. 错误处理
 
 - Host：
@@ -363,6 +374,7 @@ Client 入口返回 `{ inject, apply }`：
   - `crossProjectFiles/list` 不可用、挂载失败、根/路径校验失败、目录不存在或不可读：项目文件弹窗将已知 Host 错误映射为本地化错误（未知错误使用通用失败提示，不直接展示内部前缀），不影响 Environment 行、屏蔽和注册提示；列表请求按请求代数丢弃过期结果，卸载或弹窗关闭时中止。
   - 文件读取失败（非文本、非普通文件、不存在、过大、未挂载 workspaceFiles）：代码区显示本地化错误，保留重试和（右侧边栏可用时）在预览中打开。
   - 终端可用性按 5.5 的唯一谓词判断（`webTerminals` + `sidebarRight.openTabs` + `sidebar.right.pane.tab` 终端组件）；不可用时显示本地化不可用提示，不创建终端，不影响文件视图；终端模型存在后可用性丢失时关闭并清除模型后显示提示；终端创建/连接/退出错误由原生 `TerminalBody` 展示，并可重试或新建终端。
+  - Mermaid chunk 加载失败、模块缺少渲染函数、语法错误或渲染失败：对应 `MermaidBlock` 显示本地化错误并回退展示原始高亮代码，不影响同一文档的其他 Markdown 块；不发起网络加载。
   - 路径级目录列表失败：不中断其他路径的分类。
   - `remote.workspaceFiles` 失败：不影响 `.git` 目录检测。
   - 注册失败：留在对话框内，不关闭、不写提示记录，不清空其他外部项目。
@@ -383,9 +395,10 @@ Client 入口返回 `{ inject, apply }`：
 10. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示；屏蔽列表则保存在 Host 设置中，跨浏览器共享。
 11. **分类开销**：每次影响输入的投影或工作区变化都会重新列出候选目录，首版不做跨代数缓存。
 12. **屏蔽依赖 Host 配置表单**：未组合设置插件或配置表单不可用时，用户无法通过界面屏蔽项目；屏蔽只隐藏展示和注册提示，不改变权限或工具行为。
-13. **项目文件视图只读，终端沿用会话权限**：文件视图没有 shell overlay 时不显示项目文件入口；文件树 Factory 缺失时显示不可用提示；“在预览中打开”依赖右侧边栏；文件视图不监听文件系统变更，只能手动刷新，没有搜索、编辑或写文件能力；语法高亮和 Markdown 渲染是轻量实现（非完整语言服务，Markdown 不渲染原始 HTML/相对图片）；文件标签仅保存在内存中；点开头的隐藏文件总是弱化显示且树宽度固定。终端视图运行 shell 命令，写入能力受当前会话既有沙箱和权限约束，不属于文件视图能力。
+13. **项目文件视图只读，终端沿用会话权限**：文件视图没有 shell overlay 时不显示项目文件入口；文件树 Factory 缺失时显示不可用提示；“在预览中打开”依赖右侧边栏；文件视图不监听文件系统变更，只能手动刷新，没有搜索、编辑或写文件能力；语法高亮和 Markdown 渲染是轻量实现（非完整语言服务，Markdown 不渲染原始 HTML/相对图片），Mermaid 围栏按 6.7 通过懒加载库渲染；文件标签仅保存在内存中；点开头的隐藏文件总是弱化显示且树宽度固定。终端视图运行 shell 命令，写入能力受当前会话既有沙箱和权限约束，不属于文件视图能力。
 14. **项目文件列表的根限制**：Host 只允许当前工作区、已注册工作区或包含当前会话已访问路径的 Git 根；如果客户端传入其他外部目录会被拒绝。单个目录层最多返回 1,000 项，超出时标记截断。
 15. **弹窗终端是单实例且依赖内置终端插件**：终端始终运行在当前会话工作区，不能按文件项目切换 cwd；正常关闭弹窗会结束该终端，不提供多终端标签；浏览器刷新不会执行关闭，可能通过 DSH 终端控制器的持久化内容绑定恢复刷新前的 Host 终端（正常关闭后再次打开才创建新终端）；复用内置终端槽位组件和包装 `webTerminals.retainTabs` 属于兼容性边界，终端插件升级导致槽位形态或保留机制变化时需同步适配。右侧边栏终端与弹窗终端相互独立。
+16. **Mermaid 只覆盖弹窗 Markdown 预览**：仅支持 `mermaid` 围栏的图表渲染，不渲染聊天消息或其他 Markdown 场景；需要额外发布并加载体积较大的 `client.mermaid.js` 懒加载 chunk；渲染依赖浏览器 DOM，Node 单元测试使用注入的渲染桩而非真实 Mermaid；遵循 Mermaid 严格安全模式，部分依赖不安全特性的图表语法可能不可用。
 
 ## 9. 测试计划
 
@@ -447,11 +460,13 @@ Client 入口返回 `{ inject, apply }`：
   - Host 项目文件列表：仅允许当前工作区、注册工作区（包含已访问路径）和含 `.git` 的 Git 根；目录越界、相对路径、未知会话、非目录、非注册根和解析到根外的符号链接被拒绝；返回排序后的文件/目录条目和截断标志。
   - Client 项目文件：Remote contribution 手动挂载/卸载及 descriptor 字段校验；IDE 弹窗、内置文件页头切换器、工作区文件引导卡片和 Environment 查看文件按钮注册（overlay 缺失时按钮不显示）；引导卡片点击打开当前工作区弹窗，失败回退内置 Files 页；Ctrl+B / Cmd+B 前缀后再按 P 打开当前工作区弹窗，单独按键或按其他键取消，弹窗已打开时不重置标签；同源父窗口/frame 目标收集；DSH shortcuts 服务命令注册及 `resolve` 分发；树 manager 加载/展开/刷新/错误映射/旧代数丢弃/卸载取消；文件视图 manager 分页读取/加载更多/预览标签复用/固定标签/关闭/错误映射；弹窗渲染项目下拉、文件树、代码行号/语法高亮、自动换行、Markdown 预览/源码切换、刷新/关闭/预览按钮；无项目时切换器返回空。
   - Client 终端弹窗（终端相关用例放在 `test/plugin.test.js`，协调器单测可直接使用 `__testing.createModalTerminalCoordinator`）：文件/终端视图切换按钮 `aria-pressed` 状态与终端面板 `aria-label`、终端视图只替换左侧主区域且保留项目选择器/文件树；首次进入终端时懒创建 `webTerminals.view` 模型并传入固定 key/contentId；切换视图卸载终端 DOM 但复用协调器模型且不丢失文件 manager 状态，切换不同 session 时关闭旧模型，关闭弹窗调用 `webTerminals.close` 并释放保留；终端退出后的重建；`view(key)` 函数契约、通过 `entriesOfSlot` 选择 live winner 的终端槽位组件晚注册/替换/移除、主题变化重渲染及监听释放、本地化、合成 `useTabInfo`/`useTerminal` 接入；`webTerminals`/`sidebarRight.openTabs`/终端组件按 5.5 唯一谓词缺失时显示不可用提示，以及模型存在后可用性丢失时关闭模型、恢复可用后终端视图自动 `ensure`；`modalTerminalCoordinator` 的 `ensure`/`restart`/`close`/`snapshot`/`updateRetention` 与终端视图/插件生命周期联动，`updateRetention` 只传侧栏终端列表而不重复追加弹窗项，`sidebarRight.openTabs` 暂不可读时跳过调用并保留缓存；`retainTabs` 包装器在侧栏终端页签变化、弹窗关闭和插件卸载时合并/恢复保留列表，不依赖订阅顺序，保留 `this` 和返回值，终端关闭后包装仍保留并在下次创建复用，服务替换/消失时按当前方法是否仍为包装器执行恢复或直通并重新安装，已有其他包装器叠层时不被覆盖；固定 contentId 在正常关闭后重新创建新模型、模拟刷新后的既有绑定恢复；终端内 Tab/Escape 不被弹窗焦点循环或关闭逻辑拦截，tmux 前缀监听放行 `[data-cpa-terminal]`/`[data-sidebar-terminal]`/`.xterm` 目标；文件树点击文件自动切回文件视图。
+  - Client Mermaid（用例放在 `test/plugin.test.js`）：`renderMarkdown` 对 mermaid 围栏（三个反引号或波浪线，大小写不敏感）、`options.renderMermaid` 透传/缺省回退高亮代码块、引用内围栏递归透传；`MermaidBlock` 的 loading/ready/error、语法/渲染错误回退、chunk 加载失败、过期异步结果丢弃、唯一 ID、串行队列、主题变化重渲染、SVG 主动内容清理，以及缺少渲染函数时的降级；默认不加载 Mermaid chunk，只有遇到 Mermaid 围栏才调用 `require.async('./client.mermaid.js')`；现有 Markdown 快照回归。
 
 ### 9.4 包级检查
 
 - 现有迁移插件测试保持通过。
 - 插件 card 的 locale JSON 能解析，`meta.title`/`meta.description` 存在；`package.json` 的 `files`、exports、`dsh.bundle.patch`、`dsh.client`（含 `inject` 列表）和 `engines.dsh` 完整。
+- `package.test.js` 断言 Mermaid 生成 chunk 已列入 `files`、`mermaid-entry.js`/构建脚本存在且 `client.mermaid.js` 注册了正确的包内 chunk id；`client.mermaid.js` 通过语法检查。
 - README 与 README.zh 描述实际行为、安装方式和限制。
 
 ## 10. 交付物
@@ -468,6 +483,9 @@ packages/cross-project-access/
   LICENSE
   README.md
   README.zh.md
+  client.mermaid.js
+  mermaid-entry.js
+  scripts/build-mermaid.mjs
   test/projection.test.js
   test/classification.test.js
   test/files.test.js
@@ -481,5 +499,6 @@ docs/superpowers/specs/2026-12-16-cross-project-access-design.md
   - `engines.dsh`: `^0.3.0-rc.2`。
   - `dsh.bundle.patch` 指向 `./cordis.patch.yml`；`dsh.client.platform: "web"`，`dsh.client.inject` 至少包含 `@deepseek-ai/dsh-api-remotes`、`@deepseek-ai/dsh-api-session-controller`、`@deepseek-ai/dsh-api-workspace-controller`、`@deepseek-ai/dsh-api-workspace-files`、`@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-session-panel`、`@deepseek-ai/dsh-client-ui-settings`、`@deepseek-ai/dsh-client-ui-sidebar-right`、`@deepseek-ai/dsh-client-ui-sidebar-files`、`@deepseek-ai/dsh-api-terminal-controller`、`@deepseek-ai/dsh-client-ui-sidebar-terminal`、`@deepseek-ai/dsh-client-ui-theme`、`@deepseek-ai/dsh-client-shortcuts`，用于确保终端模型、终端组件、主题、快捷键和文案在弹窗使用前加载。
   - `dependencies` 包含 `zod`（`4.6.6`）和与 DSH 同版本的 `@deepseek-ai/schemastery`（`3.20.0`）；项目文件 Remote 通过仓库自带协议形状手写 contribution，不增加其他运行时依赖。
+  - `devDependencies` 包含 `mermaid` 和 `esbuild`，用于生成提交到仓库的 `client.mermaid.js`；`files` 包含 `client.mermaid.js`；`scripts.build:mermaid` 指向 `scripts/build-mermaid.mjs`；运行时不在浏览器加载网络资源。
 - 仓库根 README 与 README.zh 的插件列表增加本插件条目。
-- `test/package.test.js` 需要同步断言新增的 `dsh.client.inject` 包名（包括 `@deepseek-ai/dsh-api-terminal-controller`、`@deepseek-ai/dsh-client-ui-sidebar-terminal`、`@deepseek-ai/dsh-client-ui-theme`、`@deepseek-ai/dsh-client-shortcuts`）和 `package.json` 的 `files` 列表。
+- `test/package.test.js` 需要同步断言新增的 `dsh.client.inject` 包名（包括 `@deepseek-ai/dsh-api-terminal-controller`、`@deepseek-ai/dsh-client-ui-sidebar-terminal`、`@deepseek-ai/dsh-client-ui-theme`、`@deepseek-ai/dsh-client-shortcuts`）、Mermaid 发布文件和构建脚本，以及 `package.json` 的 `files` 列表。
