@@ -4,6 +4,12 @@
 
 包含多个 DeepSeek Harness 插件的 monorepo。每个插件位于 `packages/` 下自己的目录中，拥有独立的 `package.json`、`cordis.patch.yml`、版本号、语言资源和图标。
 
+## 插件列表
+
+| 插件 | 包名 | 用途 |
+|---|---|---|
+| [会话迁移到其他工作区](packages/session-workspace-migration/README.zh.md) | `@eomecon/dsh-session-workspace-migration` | 在会话行菜单中把普通会话的完整历史迁移到另一个已注册工作区：在目标工作区创建新会话、自动归档原会话，并打开新会话。 |
+
 ## 目录结构
 
 ```text

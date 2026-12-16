@@ -6,6 +6,12 @@ Monorepo containing DeepSeek Harness plugins. Each plugin lives in its own
 directory under `packages/` with an independent `package.json`,
 `cordis.patch.yml`, version, locales, and icon.
 
+## Plugins
+
+| Plugin | Package | Purpose |
+|---|---|---|
+| [Session workspace migration](packages/session-workspace-migration/README.md) | `@eomecon/dsh-session-workspace-migration` | Move an ordinary session's complete history into another registered workspace from the session row menu. Creates a new session in the target workspace, archives the original session, and opens the new session. |
+
 ## Layout
 
 ```text
