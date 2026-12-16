@@ -60,3 +60,14 @@ test('icon is a self-contained 36px SVG', async () => {
   assert.match(svg, /viewBox="0 0 36 36"/)
   assert.doesNotMatch(svg, /<script|<style|<image|<foreignObject|\son\w+=/)
 })
+
+test('README files describe the plugin and appear in the root plugin table', async () => {
+  const en = await readText('README.md')
+  const zh = await readText('README.zh.md')
+  assert.match(en, /Cross-project access/)
+  assert.match(zh, /跨项目访问/)
+  const rootEn = await readFile(new URL('../../../README.md', import.meta.url), 'utf8')
+  const rootZh = await readFile(new URL('../../../README.zh.md', import.meta.url), 'utf8')
+  assert.match(rootEn, /packages\/cross-project-access\/README\.md/)
+  assert.match(rootZh, /packages\/cross-project-access\/README\.zh\.md/)
+})

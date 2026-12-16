@@ -9,12 +9,14 @@
 | 插件 | 包名 | 用途 |
 |---|---|---|
 | [会话迁移到其他工作区](packages/session-workspace-migration/README.zh.md) | `@eomecon/dsh-session-workspace-migration` | 在会话行菜单中把普通会话的完整历史迁移到另一个已注册工作区：在目标工作区创建新会话、自动归档原会话，并打开新会话。 |
+| [跨项目访问](packages/cross-project-access/README.zh.md) | `@eomecon/dsh-cross-project-access` | 在会话环境行中显示工具尝试访问的跨项目路径，并提示把未注册的 git 根目录注册为工作区。 |
 
 ## 目录结构
 
 ```text
 packages/
   session-workspace-migration/   # 将会话历史迁移到其他工作区
+  cross-project-access/          # 显示跨项目访问并提示注册
 ```
 
 ## 开发

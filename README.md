@@ -11,12 +11,14 @@ directory under `packages/` with an independent `package.json`,
 | Plugin | Package | Purpose |
 |---|---|---|
 | [Session workspace migration](packages/session-workspace-migration/README.md) | `@eomecon/dsh-session-workspace-migration` | Move an ordinary session's complete history into another registered workspace from the session row menu. Creates a new session in the target workspace, archives the original session, and opens the new session. |
+| [Cross-project access](packages/cross-project-access/README.md) | `@eomecon/dsh-cross-project-access` | Show attempted cross-project tool access in the Session Environment rows and offer workspace registration for unregistered git roots. |
 
 ## Layout
 
 ```text
 packages/
   session-workspace-migration/   # move a session's history to another workspace
+  cross-project-access/          # show and register cross-project access
 ```
 
 ## Development
