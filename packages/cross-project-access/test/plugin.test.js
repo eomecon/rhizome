@@ -1957,6 +1957,10 @@ function makeApplyContext(options = {}) {
       return true
     },
   }
+  if (provideSidebar) {
+    remotes.sidebarRight = sidebarRight
+    remotes.sidebarRightTabs = sidebarRightTabs
+  }
   let overlayAvailable = false
   let overlayInject = null
   let overlayDisposer = null
@@ -3075,6 +3079,91 @@ test('apply wires the project files remote, IDE modal, switcher slot, and Enviro
       if (effect.cleanup) effect.cleanup()
     }
     assert.equal(fixture.remoteContributionsDisposed, 1)
+  }
+})
+
+test('workspace files shortcut recognizes Ctrl+B and Cmd+B only', () => {
+  const event = (overrides = {}) => ({
+    code: 'KeyB',
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    isComposing: false,
+    defaultPrevented: false,
+    ...overrides,
+  })
+  assert.equal(T.isWorkspaceFilesShortcut(event()), true)
+  assert.equal(T.isWorkspaceFilesShortcut(event({ ctrlKey: false, metaKey: true })), true)
+  assert.equal(T.isWorkspaceFilesShortcut(event({ ctrlKey: false, metaKey: false })), false)
+  assert.equal(T.isWorkspaceFilesShortcut(event({ altKey: true })), false)
+  assert.equal(T.isWorkspaceFilesShortcut(event({ shiftKey: true })), false)
+  assert.equal(T.isWorkspaceFilesShortcut(event({ code: 'KeyP' })), false)
+  assert.equal(T.isWorkspaceFilesShortcut(event({ isComposing: true })), false)
+  assert.equal(T.isWorkspaceFilesShortcut(event({ defaultPrevented: true })), false)
+})
+
+test('apply binds Ctrl+B / Cmd+B to open the workspace files dialog', async () => {
+  const listeners = new Map()
+  const fakeDocument = {
+    addEventListener(type, listener) { listeners.set(type, listener) },
+    removeEventListener(type, listener) {
+      if (listeners.get(type) === listener) listeners.delete(type)
+    },
+    activeElement: null,
+    querySelectorAll() { return [] },
+  }
+  const previousDocument = globalThis.document
+  globalThis.document = fakeDocument
+  const fixture = makeApplyContext({ provideFilesRemote: true, provideSidebar: true })
+  const makeEvent = (overrides = {}) => {
+    const event = {
+      code: 'KeyB',
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      isComposing: false,
+      defaultPrevented: false,
+      stopped: false,
+      preventDefault() { event.defaultPrevented = true },
+      stopPropagation() { event.stopped = true },
+      ...overrides,
+    }
+    return event
+  }
+  try {
+    plugin.apply(fixture.ctx)
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
+    assert.ok(modalReg)
+    const modalFace = modalReg.definition.inject()
+    await waitFor(() => modalFace.useFilesTransport((value) => value).status === 'ready')
+    const handler = listeners.get('keydown')
+    assert.equal(typeof handler, 'function')
+
+    const ignored = makeEvent({ altKey: true })
+    handler(ignored)
+    assert.equal(ignored.defaultPrevented, false)
+    assert.equal(modalFace.useModal((value) => value).open, false)
+
+    const opened = makeEvent()
+    handler(opened)
+    assert.equal(opened.defaultPrevented, true)
+    assert.equal(opened.stopped, true)
+    assert.equal(modalFace.useModal((value) => value).open, true)
+    assert.equal(modalFace.useModal((value) => value).root, '/a/proj')
+
+    const again = makeEvent({ ctrlKey: false, metaKey: true })
+    handler(again)
+    assert.equal(again.defaultPrevented, true)
+    assert.equal(modalFace.useModal((value) => value).root, '/a/proj')
+  } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
   }
 })
 

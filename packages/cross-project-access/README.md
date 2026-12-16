@@ -68,6 +68,10 @@ Session's current workspace root. All three open a large IDE-style **Project
 files** dialog over the app, without creating a Session or changing the
 Session's workspace, working directory, or permissions.
 
+Press **Ctrl+B** (Windows/Linux) or **Cmd+B** (macOS) to open the dialog for
+the current workspace as well. Pressing it again while the dialog is already
+open leaves the open file tabs untouched.
+
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree
 on the right. The right file tree appears as soon as the dialog opens, while

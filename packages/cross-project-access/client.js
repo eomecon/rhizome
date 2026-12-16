@@ -1327,6 +1327,13 @@ window.__ModuleLoader__.load({
         + normalized.split('/').map(encode).join('/')
     }
 
+    function isWorkspaceFilesShortcut(event) {
+      if (!event || event.defaultPrevented === true || event.isComposing === true) return false
+      if (event.code !== 'KeyB') return false
+      if (!(event.metaKey === true || event.ctrlKey === true)) return false
+      return event.altKey !== true && event.shiftKey !== true
+    }
+
     function projectFilesFromSnapshot(snapshot) {
       const projects = []
       const seen = new Set()
@@ -3867,6 +3874,7 @@ window.__ModuleLoader__.load({
       normalizeSuppressed,
       createSuppressionManager,
       sessionFileAddress,
+      isWorkspaceFilesShortcut,
       projectFilesFromSnapshot,
       projectFilesTabKey,
       createProjectFilesManager,
@@ -4125,6 +4133,31 @@ window.__ModuleLoader__.load({
           if (info === null) return false
           return openProjectFiles(sessionId, info.root, info.title)
         }
+        ctx.effect(() => {
+          if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+            return () => {}
+          }
+          const onKeyDown = (event) => {
+            if (!isWorkspaceFilesShortcut(event)) return
+            const current = modalStore.get()
+            if (current.open === true) {
+              if (typeof event.preventDefault === 'function') event.preventDefault()
+              return
+            }
+            const sidebarRight = sidebarRightOf()
+            const mounted = sidebarRight && sidebarRight.mounted
+              && typeof sidebarRight.mounted.getSnapshot === 'function'
+              ? sidebarRight.mounted.getSnapshot()
+              : undefined
+            const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
+            if (typeof sessionId !== 'string' || sessionId === '') return
+            if (!openSessionWorkspace(sessionId)) return
+            if (typeof event.preventDefault === 'function') event.preventDefault()
+            if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          }
+          document.addEventListener('keydown', onKeyDown, true)
+          return () => document.removeEventListener('keydown', onKeyDown, true)
+        }, 'cross-project-access.workspace-files-shortcut')
         const closeProjectFiles = () => {
           const current = modalStore.get()
           modalStore.set({ ...current, open: false })
