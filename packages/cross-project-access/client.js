@@ -4,6 +4,8 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const NS = 'crossProjectAccess'
+    const STORAGE_KEY = 'dsh.crossProjectAccess.prompted.v1'
+    const MAX_PROMPTS = 200
     const MAX_DEPTH = 64
 
     const zh = {
@@ -397,6 +399,159 @@ window.__ModuleLoader__.load({
       return { degraded: false, git: Array.from(gitByKey.values()), other: Array.from(otherByKey.values()) }
     }
 
+    function browserStorage() {
+      try {
+        return typeof localStorage !== 'undefined' ? localStorage : null
+      } catch {
+        return null
+      }
+    }
+
+    function readPrompted(storage) {
+      if (!storage || typeof storage.getItem !== 'function') return []
+      try {
+        const parsed = JSON.parse(storage.getItem(STORAGE_KEY) ?? '[]')
+        return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : []
+      } catch {
+        return []
+      }
+    }
+
+    function writePrompted(storage, list) {
+      if (!storage || typeof storage.setItem !== 'function') return
+      try {
+        storage.setItem(STORAGE_KEY, JSON.stringify(list.slice(-MAX_PROMPTS)))
+      } catch {
+        // Storage failures only lose the browser-local reminder history.
+      }
+    }
+
+    function rememberPrompt(storage, key) {
+      const next = readPrompted(storage).filter((item) => item !== key)
+      next.push(key)
+      writePrompted(storage, next)
+    }
+
+    function createPromptManager(options) {
+      const { storage = null, t, getRemote, isOverlayAvailable, isRegistered } = options
+      const store = createStore({ current: null, queue: [] })
+      let disposed = false
+      const promptKey = (sessionId, root) => sessionId + '\0' + root
+
+      function canPrompt() {
+        if (disposed) return false
+        if (typeof isOverlayAvailable !== 'function' || !isOverlayAvailable()) return false
+        const remote = typeof getRemote === 'function' ? getRemote() : undefined
+        return !!(remote && typeof remote.create === 'function')
+      }
+
+      function isRegisteredRoot(root) {
+        try {
+          return typeof isRegistered === 'function' && isRegistered(root) === true
+        } catch {
+          return false
+        }
+      }
+
+      function enqueue(sessionId, root, name, force) {
+        if (!canPrompt()) return
+        if (isRegisteredRoot(root)) return
+        const key = promptKey(sessionId, root)
+        if (!force && readPrompted(storage).includes(key)) return
+        const snapshot = store.get()
+        if (snapshot.current && promptKey(snapshot.current.sessionId, snapshot.current.root) === key) return
+        if (snapshot.queue.some((item) => promptKey(item.sessionId, item.root) === key)) return
+        store.set({
+          current: snapshot.current,
+          queue: snapshot.queue.concat({ sessionId, root, name, force: force === true }),
+        })
+        advance()
+      }
+
+      function advance() {
+        if (!canPrompt()) return
+        const snapshot = store.get()
+        if (snapshot.current !== null) return
+        const queue = snapshot.queue.slice()
+        while (queue.length > 0) {
+          const item = queue.shift()
+          const key = promptKey(item.sessionId, item.root)
+          if (isRegisteredRoot(item.root)) continue
+          if (!item.force && readPrompted(storage).includes(key)) continue
+          store.set({
+            current: { sessionId: item.sessionId, root: item.root, name: item.name, busy: false, error: null },
+            queue,
+          })
+          return
+        }
+        store.set({ current: null, queue })
+      }
+
+      function cancel() {
+        const snapshot = store.get()
+        const current = snapshot.current
+        if (current === null || current.busy) return
+        rememberPrompt(storage, promptKey(current.sessionId, current.root))
+        store.set({ current: null, queue: snapshot.queue })
+        advance()
+      }
+
+      async function confirm() {
+        const snapshot = store.get()
+        const current = snapshot.current
+        if (current === null || current.busy) return
+        const remote = typeof getRemote === 'function' ? getRemote() : undefined
+        if (!remote || typeof remote.create !== 'function') {
+          store.set({ current: { ...current, error: t('error.unavailable') }, queue: snapshot.queue })
+          return
+        }
+        store.set({ current: { ...current, busy: true, error: null }, queue: snapshot.queue })
+        let result
+        try {
+          result = await remote.create({ path: current.root })
+        } catch (error) {
+          result = { ok: false, error }
+        }
+        if (disposed) return
+        const latest = store.get()
+        const key = promptKey(current.sessionId, current.root)
+        const stillCurrent = latest.current !== null
+          && promptKey(latest.current.sessionId, latest.current.root) === key
+        if (result && result.ok === true) {
+          rememberPrompt(storage, key)
+          if (stillCurrent) {
+            store.set({ current: null, queue: latest.queue })
+            advance()
+          }
+          return
+        }
+        const failure = result ? result.error : undefined
+        const code = failure && typeof failure.code === 'string' ? failure.code : undefined
+        let message = code === 'workspace/invalid-path' ? t('error.invalidPath') : t('error.registerFailed')
+        if (code !== 'workspace/invalid-path' && failure && typeof failure.message === 'string' && failure.message.length > 0) {
+          message += ' ' + failure.message
+        }
+        if (stillCurrent) {
+          store.set({ current: { ...latest.current, busy: false, error: message }, queue: latest.queue })
+        }
+      }
+
+      function dispose() {
+        disposed = true
+        store.set({ current: null, queue: [] })
+      }
+
+      return {
+        store,
+        canPrompt,
+        enqueue: (sessionId, root, name) => enqueue(sessionId, root, name, false),
+        openForce: (sessionId, root, name) => enqueue(sessionId, root, name, true),
+        cancel,
+        confirm,
+        dispose,
+      }
+    }
+
     const __testing = {
       normalizeAbsolute,
       parentOf,
@@ -409,6 +564,10 @@ window.__ModuleLoader__.load({
       discoverGitRoot,
       resolvePending,
       mapLimit,
+      readPrompted,
+      writePrompted,
+      rememberPrompt,
+      createPromptManager,
     }
 
     return {
