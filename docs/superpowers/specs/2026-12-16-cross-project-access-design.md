@@ -167,7 +167,11 @@ Client 入口返回 `{ inject, apply }`：
   - `remote.directoryPicker` 及其 `list` 方法、`remote.workspaceFiles` 及其 `stat` 方法、`remote.workspace` 及其 `create` 方法：它们是 `remote` 服务下按需出现的命名空间，通过 `ctx.get(...)` 探测；缺失或调用返回能力错误时按 5.5 处理。
   - 这些可选命名空间由 `dsh-api-remotes` 异步挂载；在每次分类和弹窗检查时用 `ctx.get(...)` 重新探测，不只在 `apply` 时探测一次。
   - `configForms` 服务（由 `@deepseek-ai/dsh-client-ui-settings` 提供）：通过可选 `ctx.inject(['configForms'], ...)` 绑定，晚到或替换时重新绑定；缺失或对应配置表单不可用时，屏蔽按钮和管理入口隐藏，项目显示与注册提示照常工作。Client manifest 的 `dsh.client.inject` 声明该包以保证加载顺序。
-  - `sidebar.files.tree` 与 `sidebar.right.tab.files.actions` 槽位：通过 `ctx.slots.inject(...)` 可选注册文件树 Factory 使用和内置文件页头部的项目切换器；槽位不存在时只影响对应界面。右侧边栏服务仅用于弹窗里的“在预览中打开”，通过 `ctx.get('sidebarRight')` 运行时探测。Client manifest 的 `dsh.client.inject` 声明 `@deepseek-ai/dsh-client-ui-sidebar-right` 和 `@deepseek-ai/dsh-client-ui-sidebar-files` 以保证加载顺序。
+  - `sidebar.files.tree` 与 `sidebar.right.tab.files.actions` 槽位：通过 `ctx.slots.inject(...)` 可选注册文件树 Factory 使用和内置文件页头部的项目切换器；槽位不存在时只影响对应界面。右侧边栏服务用于弹窗里的“在预览中打开”，以及终端视图存在时读取 `sidebarRight.openTabs` 中的终端页签来合并窗口保留列表；通过 `ctx.get('sidebarRight')` 运行时探测。Client manifest 的 `dsh.client.inject` 声明 `@deepseek-ai/dsh-client-ui-sidebar-right` 和 `@deepseek-ai/dsh-client-ui-sidebar-files` 以保证加载顺序。
+  - `webTerminals` 服务（`@deepseek-ai/dsh-api-terminal-controller`）：通过可选 `ctx.inject(['webTerminals'], ...)` 绑定，负责创建/关闭弹窗终端模型和包装窗口保留方法；缺失时终端视图显示不可用提示。Client manifest 的 `dsh.client.inject` 声明该包和 `@deepseek-ai/dsh-client-ui-sidebar-terminal` 以保证终端服务与 UI 加载顺序。
+  - `theme` 服务（`@deepseek-ai/dsh-client-ui-theme`）：通过 `ctx.get('theme')` 与 `ctx.on('theme/change', ...)` 可选读取主题快照（真实接口是 `getTheme()` 加 `theme/change` 事件，不是 SnapshotStore）；缺失时终端使用最小字体回退快照。
+  - `shortcuts` 服务（`@deepseek-ai/dsh-client-shortcuts`）：通过可选 `ctx.inject(['shortcuts'], ...)` 注册“工作区文件”命令；缺失时不注册标准命令，自定义前缀快捷键仍可用。Client manifest 的 `dsh.client.inject` 声明该包以保证加载顺序。
+  - `sidebar.right.pane.tab` 槽位中的内置终端 body 组件：以 key `@deepseek-ai/dsh-client-ui-sidebar-terminal` 通过 `ctx.slots.entries('sidebar.right.pane.tab')` 运行时查找，并用 `ctx.slots.subscribe('sidebar.right.pane.tab', ...)` 感知晚注册/替换/移除；槽位或组件缺失时终端视图显示不可用提示。Client manifest 的 `dsh.client.inject` 声明 `@deepseek-ai/dsh-client-ui-sidebar-terminal`。
   - `ctx.remote.$host.home`：是必需 `remote` 服务上的普通属性，不是 Cordis 服务，首个连接帧到达前为 `undefined`；其变化通过订阅 `connection/reset`（见 5.4）重新发布到界面。
   - `shell.overlay`：是槽位声明，不是 Cordis 服务，不能用 `ctx.get('shell.overlay')` 探测。覆盖层通过 `ctx.slots.inject('shell.overlay', () => ...)` 注册；该注册回调执行（或 `ctx.slots.spec('shell.overlay') !== undefined`）即视为可用；槽位声明不存在时回调不执行，视为不可用。
 - `sessions`、`workspaces` 的快照通过 `ctx.effect` 订阅；订阅句柄随插件卸载释放。
@@ -236,6 +240,9 @@ Client 入口返回 `{ inject, apply }`：
 - `shell.overlay` 槽位声明不存在（`ctx.slots.spec('shell.overlay')` 为 `undefined`，且 `ctx.slots.inject('shell.overlay', ...)` 的注册回调未执行）：不自动弹窗，也不显示行内注册按钮。
 - 工作区基线未就绪（`phase === 'pending'`）或刷新错误：按 5.4 保持 `idle` / `unavailable` 或暂不自动提示；不会基于不完整的空列表弹出注册确认窗。
 - `workspaces` 服务是必需依赖；缺失时整个 Client 插件不激活（由 Cordis `inject` 决定）。
+- `webTerminals` 服务、`sidebar.right.pane.tab` 中的终端 body 组件或 `sidebarRight.openTabs` 不可用：终端视图显示本地化不可用提示，不创建终端；文件视图和原有右侧边栏终端照常运行。
+- `theme` 服务缺失：终端使用等宽字体和默认字号的最小回退快照，输入和连接不受影响。
+- `shortcuts` 服务缺失：不注册标准快捷键命令，自定义 tmux 前缀监听仍保留。
 
 ## 6. Client 端：界面与交互
 
@@ -293,7 +300,7 @@ Client 入口返回 `{ inject, apply }`：
 ### 6.5 项目文件大弹窗（IDE 风格）
 
 - Client 手写最小 `crossProjectFiles/list` Remote contribution，在 `apply` 的 effect 中通过 `ctx.remote.$mount(...)` 挂载并随插件卸载释放；`filesTransport` store 状态为 `loading` / `ready` / `unavailable`，列表调用前检查该状态。服务不可用或挂载失败时弹窗显示本地化错误。
-- 大型弹窗通过 `shell.overlay` 注册，id 为 `cross-project-access.files-modal`，组件为 `ProjectFilesModalHost` / `ProjectFilesModal`。Environment 行的“查看文件”和内置 Files 页 `sidebar.right.tab.files.actions` 的项目切换器调用同一个 `openProjectFiles(sessionId, root, name)` 打开弹窗并加载目录；不再注册右侧边栏 `cross-project-files` 页签类型和页签 body。右侧边栏只在“在预览中打开”时用于打开内置文件预览页签。
+- 大型弹窗通过 `shell.overlay` 注册，id 为 `cross-project-access.files-modal`，组件为 `ProjectFilesModalHost` / `ProjectFilesModal`。Environment 行的“查看文件”和内置 Files 页 `sidebar.right.tab.files.actions` 的项目切换器调用同一个 `openProjectFiles(sessionId, root, name)` 打开弹窗并加载目录；不再注册右侧边栏 `cross-project-files` 页签类型和页签 body。右侧边栏用于“在预览中打开”内置文件预览页签，并在终端视图存在时为终端窗口保留提供当前打开的终端页签列表。
 - `sidebar.right.tab.guide.entry` 以 key `@deepseek-ai/dsh-client-ui-sidebar-files` 注册自定义卡片 `ProjectFilesGuideCard`，替换内置“工作区文件”引导卡片；点击时用当前 Session 的 `view.root`（或工作区列表中的路径）和标题调用 `openProjectFiles`，失败时回退到 `tab.actions.openTab('files', { replaceTab: true })` 打开内置 Files 页。
 - `apply` 通过 `collectShortcutTargets` 在页面 window（缺失时 `document`）以及可访问的同源父窗口/frame 上注册 capture 阶段 `keydown` 监听，实现 tmux 风格前缀组合键：前缀为 `code === 'KeyB'`（Ctrl 或 Cmd 按下、不带 Alt/Shift）或备用 `code === 'KeyE'`/`'KeyX'`（Ctrl 或 Cmd + Shift、不带 Alt），非重复/非 composing 且未取消时消费该键并进入 1.2 秒等待；等待期间再按 `code === 'KeyP'`（不带 Alt，允许仍按住 Ctrl/Cmd）则消费并打开当前工作区弹窗，按其他键或再次按前缀则取消等待，超时自动清除。监听不检查一般目标元素类型，页面或同源 frame 聚焦即可触发，但事件目标位于终端容器内时放行（若此前有等待前缀则清除等待），不抢占 shell 的 Ctrl+B/Ctrl+P 等按键。打开时用右侧边栏当前显示 Session（缺失时回退到上次打开的 Session）调用 `openSessionWorkspace`；弹窗已打开时仅阻止默认行为，不重置当前标签。
 - 同时通过可选 `ctx.inject(['shortcuts'], ...)` 注册标准 DSH 快捷键命令 `cross-project-access.workspaceFiles`：标签“工作区文件”，默认绑定 `Ctrl+Shift+,` / `Cmd+Shift+,`（`Comma` + `primary` + `shift`，所有 web/desktop profile 均通过 DSH Web 组合键白名单且不与其他默认命令冲突）；`regions` 为 `page`/`editable`/`terminal`，`modals` 允许 `sidebar`，`resolve` 非 sidebar 模态时阻止，否则调用 `openWorkspaceForCurrentSession`。DSH 快捷键服务会把命令显示在设置中供用户重新绑定，并负责页面级键盘分发。
@@ -303,23 +310,23 @@ Client 入口返回 `{ inject, apply }`：
 - 文件视图 manager 持有 `sessionId`、打开标签列表、活动文件、每个文件的 `text`/`lines`/`loading`/`error`/`eof`/`nextOffset`/`preview` 以及自动换行状态。点击文件调用 `openFile(sessionId, path, name)`，通过 `remote.workspaceFiles.read(sessionId, path, { offset }, signal)` 读取第一页；新文件复用唯一的 `preview: true` 预览标签并替换其位置，已打开的文件直接激活；双击树中的文件（500ms 内两次打开）或双击标签调用 `pinFile(path)` 将预览转为独立标签；标签栏用斜体区分预览标签。长文件在底部提供“加载更多”，读取下一页并追加；切换已有标签不重复读取；刷新按钮重新加载树和活动文件；关闭标签/弹窗/切换项目时取消在途读取并清理标签。
 - 代码区使用等宽字体、行号、可选自动换行和轻量语法高亮：按扩展名/围栏语言映射到 JavaScript/TypeScript、JSON、CSS、HTML、Shell、Python、Go、Rust、Java/C、YAML/TOML、SQL、Ruby、PHP 等，使用字符扫描器标记注释、字符串、数字、关键字、函数、标签/属性、标点和运算符；未识别语言退化为普通文本。Markdown 文件默认渲染标题、段落、列表/任务列表、引用、行内代码、粗体/斜体/删除线、安全链接/图片、围栏代码块（带语法高亮）、表格和分隔线，并通过文件栏按钮在预览与源码视图间切换；原始 HTML 和相对图片地址不会注入/渲染。非文本/二进制/缺失/过大的文件把 Remote 错误映射为本地化错误，提供“重试”和（右侧边栏可用时）“在预览中打开”，后者用 `sidebarRight.openResource(sessionFileAddress(sessionId, path))` 打开 DSH 内置预览页签。
 - 树状态 manager 以 `(sessionId, 'modal')` 为键保存 `root`、`title`、扁平 `entries`、`expanded`、`directories`、请求代数与错误；`open`/`toggleDirectory`/`refresh`/`dispose` 可单测。
-- 弹窗不创建 Session，不改变会话工作区或权限；只读，不监听文件系统变更，不提供编辑或搜索。
+- 弹窗文件视图不创建 Session，不改变会话工作区或权限；文件视图只读，不监听文件系统变更，不提供编辑或搜索。终端视图运行在当前会话已有的工作区和沙箱/权限边界内，可能通过 shell 命令写入文件，这是原有终端能力而非文件视图新增的写能力。
 
 ### 6.6 弹窗内终端视图
 
-- 弹窗顶部 header 增加“文件 / 终端”双视图切换，默认显示文件视图；使用带 `aria-selected` 的页签式按钮。切换视图不重置文件 manager 的标签、活动文件或树状态；在文件树中点击文件时如果当前处于终端视图，自动切回文件视图并打开该文件。
+- 弹窗顶部 header 增加“文件 / 终端”双视图切换，默认显示文件视图；使用两个带 `aria-pressed` 的切换按钮（每个按钮有清晰的本地化可访问名称：`文件` / `终端`），终端面板使用 `role="region"` 和本地化 `aria-label`。切换视图不重置文件 manager 的标签、活动文件或树状态；在文件树中点击文件时如果当前处于终端视图，自动切回文件视图并打开该文件。
 - 终端运行在当前 Session 的工作区中（由 `webTerminals` 服务决定当前工作目录），弹窗内始终只有一个终端实例；弹窗文件项目选择器只影响文件浏览，不切换终端目录。右侧边栏原有终端类型、引导卡、快捷键和已打开终端保持不变，弹窗终端是独立实例。
-- 终端采用懒创建：首次切到终端视图时，通过 `webTerminals.view(sessionId, key, contentId)` 创建模型，`key` 固定为 `cross-project-access.files-modal.terminal`，`contentId` 由该 key 与 `sessionId` 组成以保证内容身份全局唯一。模型保存在弹窗组件生命周期内；切换回文件视图只卸载终端 DOM（`TerminalBody` 卸载时 detach），终端进程继续运行；再次切回终端视图复用同一个模型。
-- 关闭弹窗（关闭按钮、遮罩、Escape 在非终端焦点下）或插件卸载时调用 `webTerminals.close(sessionId, key, contentId)` 结束弹窗终端并释放保留；重新打开弹窗默认回到文件视图，首次进入终端会创建新的终端。终端退出或被回收时，原生界面中的“新建终端”操作通过关闭旧模型并重新创建模型实现。
-- 原生界面复用内置终端插件在 `sidebar.right.pane.tab` 中以 key `@deepseek-ai/dsh-client-ui-sidebar-terminal` 注册的 `TerminalBody` 组件。弹窗向它提供：
-  - 合成的 `useTabInfo`：`tab.id` 为固定 key、`tab.visible` 在终端视图可见时为 true、`tab.actions.openTab` 触发弹窗终端重建；
-  - `useTerminal`：通过 `React.useSyncExternalStore` 订阅当前 `TerminalView.state`；
+- 终端采用懒创建：首次切到终端视图时，通过 `webTerminals.view(sessionId, key, contentId)` 创建模型，`key` 固定为 `cross-project-access.files-modal.terminal`，`contentId` 固定为 `'cross-project-access.files-modal.terminal:' + sessionId` 以保证内容身份全局唯一。模型保存在弹窗组件生命周期内；切换回文件视图只卸载终端 DOM（终端 body 卸载时 detach），终端进程继续运行；再次切回终端视图复用同一个模型。终端退出或被回收后点击“新建终端”时，先关闭旧模型，再用同一 key/contentId 创建新模型（close 会删除绑定，因此新模型获得新的 Host 终端身份，key/contentId 保持不变）。
+- 关闭弹窗（关闭按钮、遮罩、Escape 在非终端焦点下）或插件卸载时调用 `webTerminals.close(sessionId, key, contentId)` 结束弹窗终端并释放保留；重新打开弹窗默认回到文件视图，首次进入终端会创建新的终端。
+- 原生界面复用内置终端插件在 `sidebar.right.pane.tab` 中以 key `@deepseek-ai/dsh-client-ui-sidebar-terminal` 注册的终端 body 组件（当前实现为懒加载 xterm 的 `LazyTerminalBody`；该包不公开导出 `TerminalBody`）。插件在渲染时通过 `ctx.slots.entries('sidebar.right.pane.tab')` 查找 `options.key === '@deepseek-ai/dsh-client-ui-sidebar-terminal'` 的条目并读取其 `component`（不调用该条目的 `inject`）；通过 `ctx.slots.subscribe('sidebar.right.pane.tab', ...)` 维护可用组件版本，槽位晚注册或组件替换时重新渲染，移除时显示降级提示。弹窗向该组件提供：
+  - 合成的 `useTabInfo()`：返回 `{ tab: { id: key, visible: true, actions: { openTab: (kind, options) => ... } } }`，其中 `openTab('terminal', { replaceTab: true })` 触发弹窗终端重建；
+  - `useTerminal(key, selector?)`：`key` 参数忽略，从当前 `TerminalView.state` 读取快照；传入 `selector` 时返回 `selector(snapshot)`；弹窗通过 `React.useSyncExternalStore` 或等价的订阅/重渲染实现，测试桩可使用 `useState` + `useEffect`；
   - `view`：返回当前弹窗终端模型；
-  - `useTheme`：从可选 `theme` 服务的快照订阅中读取主题，服务缺失时使用等宽字体与默认字号的最小回退快照；主题变化时弹窗重渲染并让终端重新测量/更新颜色；
+  - `useTheme(selector)`：订阅 `ctx.on('theme/change', ...)` 并通过可选 `theme.getTheme()` 读取快照，返回 `selector(snapshot)`；服务缺失时返回包含 `fontFamilies.terminal` 和 `fontSizes.terminal` 的最小回退快照；主题变化时弹窗重渲染并让终端重新测量/更新颜色；
   - `t`：绑定终端插件已注册的 `sidebarTerminal` 文案命名空间；
   - 终端容器带 `data-cpa-terminal` 标记，外层样式保证终端组件获得确定的高度和 `min-height: 0` 的弹性布局。
   如果终端插件未加载、槽位组件缺失或 `webTerminals` 服务不可用，终端视图显示本地化“终端不可用”提示，文件视图不受影响。
-- 窗口保留：弹窗终端存在期间，插件订阅 `sidebarRight.openTabs`（可用时）并维护合并列表——右侧边栏的 `kind === 'terminal'` 页签加上弹窗合成项 `{ sessionId, tabId: key, contentId }`——调用 `webTerminals.retainTabs(...)`。侧栏终端页签变化时重新合并，避免弹窗终端的窗口 hold 被终端插件同步释放；终端关闭或插件卸载时把列表恢复为仅右侧边栏终端（或空列表）。
+- 窗口保留：内置终端插件每次订阅 `sidebarRight.openTabs` 变化都会用仅含侧栏终端页签的列表调用 `webTerminals.retainTabs(...)`，全量替换并会释放未列出的终端 hold；仅靠后订阅再合并会在订阅顺序变化时丢失弹窗终端的 hold。为保证确定性，插件在 `webTerminals` 可用时包装其实例的 `retainTabs` 方法：包装器接收调用方传入的页签列表，在弹窗终端模型存在时同步追加弹窗合成项 `{ sessionId, tabId: key, contentId }` 后调用原始方法；不存在时原样转发。这样内置终端插件和本插件自己的 `retainTabs` 调用都会包含弹窗终端，不依赖订阅顺序。创建弹窗终端时用当前侧栏终端页签调用一次（经包装器）；关闭弹窗终端或插件卸载时恢复原始方法，并用仅侧栏终端页签（缺失时为 `[]`）调用一次以释放弹窗终端。该方法包装是受控兼容层，卸载时必须恢复原函数；`webTerminals` 晚到或被替换时通过可选 `ctx.inject` 清理旧包装并重新建立包装。
 - 键盘隔离：弹窗的 Escape/焦点循环监听在事件目标位于 `data-cpa-terminal` 容器内时直接放行，`Tab`/`Shift+Tab` 和 `Escape` 交给终端；自定义 tmux 前缀监听同样放行终端目标。终端内提示文案说明“终端运行在当前会话工作区，切换项目只影响文件浏览”。
 
 ## 7. 错误处理
@@ -340,7 +347,7 @@ Client 入口返回 `{ inject, apply }`：
   - `remote.workspaceFiles` 失败：不影响 `.git` 目录检测。
   - 注册失败：留在对话框内，不关闭、不写提示记录，不清空其他外部项目。
   - 异步分类期间输入变化或卸载：取消进行中的请求，丢弃过期代数结果，不发布陈旧快照。
-  - 插件卸载：释放 sessions/workspaces 订阅和配置表单订阅，取消远程请求，卸载手动挂载的 Remote contribution，清空控制器、项目文件 manager、缓存、屏蔽状态和对话框队列。
+  - 插件卸载：释放 sessions/workspaces 订阅和配置表单订阅，取消远程请求，卸载手动挂载的 Remote contribution，清空控制器、项目文件 manager、缓存、屏蔽状态和对话框队列；关闭弹窗终端、恢复被包装的 `webTerminals.retainTabs` 并释放弹窗终端的窗口保留。
 
 ## 8. 已知限制
 
@@ -356,9 +363,9 @@ Client 入口返回 `{ inject, apply }`：
 10. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示；屏蔽列表则保存在 Host 设置中，跨浏览器共享。
 11. **分类开销**：每次影响输入的投影或工作区变化都会重新列出候选目录，首版不做跨代数缓存。
 12. **屏蔽依赖 Host 配置表单**：未组合设置插件或配置表单不可用时，用户无法通过界面屏蔽项目；屏蔽只隐藏展示和注册提示，不改变权限或工具行为。
-13. **项目文件是只读 IDE 弹窗**：没有 shell overlay 时不显示项目文件入口；文件树 Factory 缺失时显示不可用提示；“在预览中打开”依赖右侧边栏；弹窗不监听文件系统变更，只能手动刷新，没有搜索、编辑或写文件能力；语法高亮和 Markdown 渲染是轻量实现（非完整语言服务，Markdown 不渲染原始 HTML/相对图片）；文件标签仅保存在内存中；点开头的隐藏文件总是弱化显示且树宽度固定。
+13. **项目文件视图只读，终端沿用会话权限**：文件视图没有 shell overlay 时不显示项目文件入口；文件树 Factory 缺失时显示不可用提示；“在预览中打开”依赖右侧边栏；文件视图不监听文件系统变更，只能手动刷新，没有搜索、编辑或写文件能力；语法高亮和 Markdown 渲染是轻量实现（非完整语言服务，Markdown 不渲染原始 HTML/相对图片）；文件标签仅保存在内存中；点开头的隐藏文件总是弱化显示且树宽度固定。终端视图运行 shell 命令，写入能力受当前会话既有沙箱和权限约束，不属于文件视图能力。
 14. **项目文件列表的根限制**：Host 只允许当前工作区、已注册工作区或包含当前会话已访问路径的 Git 根；如果客户端传入其他外部目录会被拒绝。单个目录层最多返回 1,000 项，超出时标记截断。
-15. **弹窗终端是单实例且依赖内置终端插件**：终端始终运行在当前会话工作区，不能按文件项目切换 cwd；关闭弹窗会结束该终端，不提供多终端标签或持久化恢复；复用内置终端槽位组件属于兼容性边界，终端插件升级导致槽位形态变化时需同步适配。右侧边栏终端与弹窗终端相互独立。
+15. **弹窗终端是单实例且依赖内置终端插件**：终端始终运行在当前会话工作区，不能按文件项目切换 cwd；关闭弹窗会结束该终端，不提供多终端标签或持久化恢复；复用内置终端槽位组件和包装 `webTerminals.retainTabs` 属于兼容性边界，终端插件升级导致槽位形态或保留机制变化时需同步适配。右侧边栏终端与弹窗终端相互独立。
 
 ## 9. 测试计划
 
@@ -419,7 +426,7 @@ Client 入口返回 `{ inject, apply }`：
   - 非项目路径不显示任何行；Host 配置表单加载中暂不弹窗；屏蔽项目后行与确认窗消失，排队/当前（非忙碌）对话框被跳过且不写提示记录；取消屏蔽后条目恢复；管理对话框列出、逐项取消屏蔽、写入失败显示错误、Escape/遮罩关闭；配置表单缺失时屏蔽控件隐藏且项目显示照常。
   - Host 项目文件列表：仅允许当前工作区、注册工作区（包含已访问路径）和含 `.git` 的 Git 根；目录越界、相对路径、未知会话、非目录、非注册根和解析到根外的符号链接被拒绝；返回排序后的文件/目录条目和截断标志。
   - Client 项目文件：Remote contribution 手动挂载/卸载及 descriptor 字段校验；IDE 弹窗、内置文件页头切换器、工作区文件引导卡片和 Environment 查看文件按钮注册（overlay 缺失时按钮不显示）；引导卡片点击打开当前工作区弹窗，失败回退内置 Files 页；Ctrl+B / Cmd+B 前缀后再按 P 打开当前工作区弹窗，单独按键或按其他键取消，弹窗已打开时不重置标签；同源父窗口/frame 目标收集；DSH shortcuts 服务命令注册及 `resolve` 分发；树 manager 加载/展开/刷新/错误映射/旧代数丢弃/卸载取消；文件视图 manager 分页读取/加载更多/预览标签复用/固定标签/关闭/错误映射；弹窗渲染项目下拉、文件树、代码行号/语法高亮、自动换行、Markdown 预览/源码切换、刷新/关闭/预览按钮；无项目时切换器返回空。
-  - Client 终端弹窗：文件/终端视图切换与 `aria-selected` 状态；首次进入终端时懒创建 `webTerminals.view` 模型并传入固定 key/contentId；切换视图卸载终端 DOM 但复用模型，关闭弹窗调用 `webTerminals.close` 并释放保留；终端退出后的重建；终端槽位组件/主题/本地化/合成 `useTabInfo` 接入；终端组件或 `webTerminals` 缺失时显示不可用提示；`retainTabs` 合并侧栏终端页签与弹窗合成项并在侧栏变化/关闭/卸载时更新；终端内 Tab/Escape 不被弹窗焦点循环或关闭逻辑拦截，tmux 前缀监听放行终端目标；文件树点击文件自动切回文件视图。
+  - Client 终端弹窗：文件/终端视图切换按钮 `aria-pressed` 状态与终端面板 `aria-label`；首次进入终端时懒创建 `webTerminals.view` 模型并传入固定 key/contentId；切换视图卸载终端 DOM 但复用模型且不丢失文件 manager 状态，关闭弹窗调用 `webTerminals.close` 并释放保留；终端退出后的重建；终端槽位组件晚注册/替换/移除、主题变化重渲染、本地化、合成 `useTabInfo` 接入；终端组件或 `webTerminals` 缺失时显示不可用提示；`retainTabs` 包装器在侧栏终端页签变化、弹窗关闭和插件卸载时合并/恢复保留列表，且不依赖订阅顺序；终端内 Tab/Escape 不被弹窗焦点循环或关闭逻辑拦截，tmux 前缀监听放行终端目标；文件树点击文件自动切回文件视图。
 
 ### 9.4 包级检查
 
