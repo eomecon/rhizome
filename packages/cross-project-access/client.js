@@ -433,21 +433,50 @@ window.__ModuleLoader__.load({
     }
 
     function createPromptManager(options) {
-      const { storage = null, t, getRemote, isOverlayAvailable, isRegistered } = options
+      const {
+        storage = null,
+        t,
+        getRemote,
+        isOverlayAvailable,
+        isRegistered,
+        isSessionMounted,
+      } = options
       const store = createStore({ current: null, queue: [] })
       let disposed = false
       const promptKey = (sessionId, root) => sessionId + '\0' + root
 
       function canPrompt() {
         if (disposed) return false
-        if (typeof isOverlayAvailable !== 'function' || !isOverlayAvailable()) return false
-        const remote = typeof getRemote === 'function' ? getRemote() : undefined
+        if (typeof isOverlayAvailable !== 'function') return false
+        let overlayAvailable
+        try {
+          overlayAvailable = Boolean(isOverlayAvailable())
+        } catch {
+          overlayAvailable = false
+        }
+        if (!overlayAvailable) return false
+        let remote
+        try {
+          remote = typeof getRemote === 'function' ? getRemote() : undefined
+        } catch {
+          remote = undefined
+        }
         return !!(remote && typeof remote.create === 'function')
       }
 
       function isRegisteredRoot(root) {
+        if (typeof isRegistered !== 'function') return false
         try {
-          return typeof isRegistered === 'function' && isRegistered(root) === true
+          return isRegistered(root) === true
+        } catch {
+          return true
+        }
+      }
+
+      function isSessionOpen(sessionId) {
+        if (typeof isSessionMounted !== 'function') return true
+        try {
+          return Boolean(isSessionMounted(sessionId))
         } catch {
           return false
         }
@@ -459,8 +488,22 @@ window.__ModuleLoader__.load({
         const key = promptKey(sessionId, root)
         if (!force && readPrompted(storage).includes(key)) return
         const snapshot = store.get()
-        if (snapshot.current && promptKey(snapshot.current.sessionId, snapshot.current.root) === key) return
-        if (snapshot.queue.some((item) => promptKey(item.sessionId, item.root) === key)) return
+        if (snapshot.current && promptKey(snapshot.current.sessionId, snapshot.current.root) === key) {
+          advance()
+          return
+        }
+        const queuedIndex = snapshot.queue.findIndex(
+          (item) => promptKey(item.sessionId, item.root) === key,
+        )
+        if (queuedIndex >= 0) {
+          if (force === true && snapshot.queue[queuedIndex].force !== true) {
+            const queue = snapshot.queue.slice()
+            queue[queuedIndex] = { ...queue[queuedIndex], force: true }
+            store.set({ current: snapshot.current, queue })
+          }
+          advance()
+          return
+        }
         store.set({
           current: snapshot.current,
           queue: snapshot.queue.concat({ sessionId, root, name, force: force === true }),
@@ -469,22 +512,38 @@ window.__ModuleLoader__.load({
       }
 
       function advance() {
-        if (!canPrompt()) return
+        if (disposed || !canPrompt()) return
         const snapshot = store.get()
         if (snapshot.current !== null) return
         const queue = snapshot.queue.slice()
+        const deferred = []
+        let opened = null
         while (queue.length > 0) {
           const item = queue.shift()
           const key = promptKey(item.sessionId, item.root)
           if (isRegisteredRoot(item.root)) continue
           if (!item.force && readPrompted(storage).includes(key)) continue
-          store.set({
-            current: { sessionId: item.sessionId, root: item.root, name: item.name, busy: false, error: null },
-            queue,
-          })
-          return
+          if (!isSessionOpen(item.sessionId)) {
+            deferred.push(item)
+            continue
+          }
+          opened = item
+          break
         }
-        store.set({ current: null, queue })
+        if (opened !== null) {
+          store.set({
+            current: {
+              sessionId: opened.sessionId,
+              root: opened.root,
+              name: opened.name,
+              busy: false,
+              error: null,
+            },
+            queue: deferred.concat(queue),
+          })
+        } else {
+          store.set({ current: null, queue: deferred })
+        }
       }
 
       function cancel() {
@@ -500,7 +559,12 @@ window.__ModuleLoader__.load({
         const snapshot = store.get()
         const current = snapshot.current
         if (current === null || current.busy) return
-        const remote = typeof getRemote === 'function' ? getRemote() : undefined
+        let remote
+        try {
+          remote = typeof getRemote === 'function' ? getRemote() : undefined
+        } catch {
+          remote = undefined
+        }
         if (!remote || typeof remote.create !== 'function') {
           store.set({ current: { ...current, error: t('error.unavailable') }, queue: snapshot.queue })
           return
@@ -546,6 +610,7 @@ window.__ModuleLoader__.load({
         canPrompt,
         enqueue: (sessionId, root, name) => enqueue(sessionId, root, name, false),
         openForce: (sessionId, root, name) => enqueue(sessionId, root, name, true),
+        resume: advance,
         cancel,
         confirm,
         dispose,

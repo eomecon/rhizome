@@ -145,3 +145,136 @@ test('rememberPrompt keeps the newest 200 entries', () => {
   assert.equal(prompted[199], 's1\0/b/repo204')
   assert.equal(T.readPrompted(null).length, 0)
 })
+
+test('prompt manager keeps unmounted sessions queued until resumed', () => {
+  const storage = memoryStorage()
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  let mounted = false
+  const pm = T.createPromptManager({
+    storage, t, getRemote: () => remote, isOverlayAvailable: () => true,
+    isRegistered: () => false, isSessionMounted: () => mounted,
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  assert.equal(pm.store.get().current, null)
+  assert.equal(pm.store.get().queue.length, 1)
+  assert.equal(pm.store.get().queue[0].sessionId, 's1')
+  mounted = true
+  pm.resume()
+  assert.equal(pm.store.get().current.sessionId, 's1')
+  assert.equal(pm.store.get().current.root, '/b/repo')
+  assert.equal(pm.store.get().queue.length, 0)
+})
+
+test('openForce upgrades a queued item and opens it despite a prompt record', () => {
+  const storage = memoryStorage()
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  let mounted = false
+  const pm = T.createPromptManager({
+    storage, t, getRemote: () => remote, isOverlayAvailable: () => true,
+    isRegistered: () => false, isSessionMounted: () => mounted,
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  assert.equal(pm.store.get().queue.length, 1)
+  assert.equal(pm.store.get().queue[0].force, false)
+  T.rememberPrompt(storage, 's1\0/b/repo')
+  mounted = true
+  pm.openForce('s1', '/b/repo', 'repo')
+  assert.equal(pm.store.get().current.root, '/b/repo')
+  assert.equal(pm.store.get().queue.length, 0)
+})
+
+test('dispose during an in-flight confirm leaves storage and state untouched', async () => {
+  const storage = memoryStorage()
+  let resolveCreate
+  const remote = {
+    create() {
+      return new Promise((resolve) => { resolveCreate = resolve })
+    },
+  }
+  const pm = T.createPromptManager({
+    storage, t, getRemote: () => remote, isOverlayAvailable: () => true, isRegistered: () => false,
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  const pending = pm.confirm()
+  assert.equal(pm.store.get().current.busy, true)
+  pm.dispose()
+  assert.equal(pm.store.get().current, null)
+  assert.equal(pm.store.get().queue.length, 0)
+  resolveCreate({ ok: true, value: { created: true } })
+  await pending
+  assert.equal(pm.store.get().current, null)
+  assert.equal(pm.store.get().queue.length, 0)
+  assert.deepEqual(T.readPrompted(storage), [])
+})
+
+test('prompt storage tolerates throwing storage and malformed JSON', () => {
+  const throwing = {
+    getItem() { throw new Error('denied') },
+    setItem() { throw new Error('denied') },
+  }
+  assert.deepEqual(T.readPrompted(throwing), [])
+  T.writePrompted(throwing, ['a'])
+  T.rememberPrompt(throwing, 'k')
+  assert.deepEqual(T.readPrompted(throwing), [])
+
+  const malformed = memoryStorage()
+  malformed.setItem('dsh.crossProjectAccess.prompted.v1', '{not json')
+  assert.deepEqual(T.readPrompted(malformed), [])
+
+  const notArray = memoryStorage()
+  notArray.setItem('dsh.crossProjectAccess.prompted.v1', JSON.stringify({ a: 1 }))
+  assert.deepEqual(T.readPrompted(notArray), [])
+
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  const pm = T.createPromptManager({
+    storage: throwing, t, getRemote: () => remote, isOverlayAvailable: () => true,
+    isRegistered: () => false,
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  assert.equal(pm.store.get().current.root, '/b/repo')
+  pm.cancel()
+  assert.equal(pm.store.get().current, null)
+})
+
+test('throwing isRegistered callback suppresses prompts', () => {
+  const storage = memoryStorage()
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  const pm = T.createPromptManager({
+    storage, t, getRemote: () => remote, isOverlayAvailable: () => true,
+    isRegistered: () => { throw new Error('boom') },
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  assert.equal(pm.store.get().current, null)
+  assert.equal(pm.store.get().queue.length, 0)
+})
+
+test('throwing capability callbacks disable prompting instead of throwing', async () => {
+  const storage = memoryStorage()
+  const pm = T.createPromptManager({
+    storage, t,
+    getRemote: () => { throw new Error('remote down') },
+    isOverlayAvailable: () => { throw new Error('overlay down') },
+    isRegistered: () => false,
+  })
+  assert.equal(pm.canPrompt(), false)
+  pm.enqueue('s1', '/b/repo', 'repo')
+  assert.equal(pm.store.get().current, null)
+
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  let remoteBroken = false
+  const pm2 = T.createPromptManager({
+    storage, t,
+    getRemote: () => {
+      if (remoteBroken) throw new Error('remote down')
+      return remote
+    },
+    isOverlayAvailable: () => true,
+    isRegistered: () => false,
+  })
+  pm2.enqueue('s1', '/b/repo', 'repo')
+  assert.equal(pm2.store.get().current.root, '/b/repo')
+  remoteBroken = true
+  await pm2.confirm()
+  assert.equal(pm2.store.get().current.busy, false)
+  assert.equal(pm2.store.get().current.error, t('error.unavailable'))
+})
