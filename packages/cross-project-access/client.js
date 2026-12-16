@@ -252,6 +252,7 @@ window.__ModuleLoader__.load({
     }
 
     async function mapLimit(items, limit, fn, signal) {
+      if (signal && signal.aborted) throw abortError()
       const results = new Array(items.length)
       let next = 0
       const size = Math.min(Math.max(1, limit), items.length)
@@ -259,7 +260,7 @@ window.__ModuleLoader__.load({
       for (let worker = 0; worker < size; worker += 1) {
         workers.push((async () => {
           for (;;) {
-            if (signal && signal.aborted) return
+            if (signal && signal.aborted) throw abortError()
             const index = next
             next += 1
             if (index >= items.length) return
@@ -292,6 +293,7 @@ window.__ModuleLoader__.load({
           if (error && error.name === 'AbortError') throw error
           listed = { ok: false, error }
         }
+        if (signal && signal.aborted) throw abortError()
         if (listed && listed.ok === true) {
           const entries = listed.value && Array.isArray(listed.value.entries) ? listed.value.entries : []
           if (entries.some((entry) => entry && entry.name === '.git')) {
@@ -317,6 +319,7 @@ window.__ModuleLoader__.load({
             if (error && error.name === 'AbortError') throw error
             statResult = { ok: false }
           }
+          if (signal && signal.aborted) throw abortError()
           if (statResult && statResult.ok === true) {
             if (typeof excludeRoot === 'string' && pathKey(candidate) === pathKey(excludeRoot)) return null
             return candidate
@@ -362,6 +365,7 @@ window.__ModuleLoader__.load({
         })
         return { path: entry.path, access: entry.access, git: root }
       }, signal)
+      if (signal && signal.aborted) throw abortError()
       const gitByKey = new Map()
       const otherByKey = new Map()
       if (state.degraded) {

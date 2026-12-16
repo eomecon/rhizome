@@ -265,3 +265,113 @@ test('mapLimit bounds concurrency and preserves result order', async () => {
   assert.deepEqual(await promise, [0, 2, 4, 6, 8, 10])
   assert.equal(maxActive, 4)
 })
+
+function isAbortError(error) {
+  return Boolean(error) && error.name === 'AbortError'
+}
+
+test('mapLimit rejects with AbortError for a pre-aborted signal and starts no work', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  let calls = 0
+  await assert.rejects(
+    T.mapLimit([0, 1, 2], 2, async (value) => {
+      calls += 1
+      return value * 2
+    }, controller.signal),
+    isAbortError,
+  )
+  assert.equal(calls, 0)
+})
+
+test('discoverGitRoot rejects with AbortError when aborted while listing resolves', async () => {
+  const controller = new AbortController()
+  let release
+  const picker = {
+    list(candidate) {
+      return new Promise((resolve) => {
+        release = () => resolve(dirListing(candidate, ['.git']))
+      })
+    },
+  }
+  const promise = T.discoverGitRoot('/b/repo', {
+    picker,
+    sessionId: 's1',
+    signal: controller.signal,
+    state: { degraded: false },
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  controller.abort()
+  release()
+  await assert.rejects(promise, isAbortError)
+})
+
+test('discoverGitRoot rejects with AbortError when aborted while file stat resolves', async () => {
+  const controller = new AbortController()
+  let release
+  const picker = {
+    async list() { return { ok: false, error: { code: 'directory-picker/unreadable' } } },
+  }
+  const files = {
+    stat(sessionId, target) {
+      return new Promise((resolve) => {
+        release = () => resolve({ ok: true, value: { absolutePath: target } })
+      })
+    },
+  }
+  const promise = T.discoverGitRoot('/b/repo', {
+    picker,
+    files,
+    sessionId: 's1',
+    signal: controller.signal,
+    state: { degraded: false },
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  controller.abort()
+  release()
+  await assert.rejects(promise, isAbortError)
+})
+
+test('resolvePending rejects with AbortError when aborted mid-flight instead of partial results', async () => {
+  const controller = new AbortController()
+  const releases = []
+  const picker = {
+    list(candidate) {
+      return new Promise((resolve) => {
+        releases.push(() => resolve(dirListing(candidate, ['.git'])))
+      })
+    },
+  }
+  const promise = T.resolvePending([
+    { path: '/b/repo/src/a.js', access: 'read' },
+    { path: '/b/repo/src/b.js', access: 'write' },
+  ], { picker, sessionId: 's1', signal: controller.signal, limit: 2 })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(releases.length, 2)
+  controller.abort()
+  for (const release of releases.splice(0)) release()
+  await assert.rejects(promise, isAbortError)
+})
+
+test('resolvePending rejects with AbortError for a pre-aborted signal', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  let calls = 0
+  await assert.rejects(
+    T.resolvePending(
+      [{ path: '/b/repo', access: 'read' }],
+      {
+        picker: {
+          async list(candidate) {
+            calls += 1
+            return dirListing(candidate, ['.git'])
+          },
+        },
+        sessionId: 's1',
+        signal: controller.signal,
+      },
+    ),
+    isAbortError,
+  )
+  assert.equal(calls, 0)
+})
