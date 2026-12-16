@@ -42,4 +42,5 @@ Install from GitHub Packages:
 
 ```sh
 dsh plugin --profile web add @eomecon/dsh-session-workspace-migration
+dsh plugin --profile web add @eomecon/dsh-cross-project-access
 ```

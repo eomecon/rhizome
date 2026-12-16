@@ -39,4 +39,5 @@ dsh plugin --profile web add ./packages/session-workspace-migration
 
 ```sh
 dsh plugin --profile web add @eomecon/dsh-session-workspace-migration
+dsh plugin --profile web add @eomecon/dsh-cross-project-access
 ```
