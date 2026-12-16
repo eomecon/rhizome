@@ -169,61 +169,112 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
 }
 .dsh-cpa-files-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 8px 10px;
   flex: none;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
 }
-.dsh-cpa-files-label {
+.dsh-cpa-files-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  white-space: nowrap;
 }
-.dsh-cpa-files-select,
+.dsh-cpa-files-picker:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+  box-shadow: 0 0 0 1px var(--dsw-alias-state-business-primary);
+}
+.dsh-cpa-files-picker > svg { flex: 0 0 auto; }
+.dsh-cpa-files-select {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+}
 .dsh-cpa-files-switch {
   min-width: 0;
   max-width: 240px;
-  padding: 2px 6px;
+  height: 28px;
+  padding: 0 8px;
   border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-md);
+  border-radius: 6px;
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
-  font: inherit;
+  font-family: var(--ds-font-family-code);
   font-size: 12px;
+  font-weight: 600;
+}
+.dsh-cpa-files-switch:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
 }
 .dsh-cpa-files-refresh {
-  border: none;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
   margin-left: auto;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
 }
-.dsh-cpa-files-refresh:hover:not(:disabled) { text-decoration: underline; }
+.dsh-cpa-files-refresh:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-cpa-files-refresh:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
 .dsh-cpa-files-refresh:disabled { cursor: not-allowed; opacity: 0.4; }
 .dsh-cpa-files-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 6px 8px;
+  padding: 6px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.dsh-cpa-files-root {
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
 }
 .dsh-cpa-files-status {
   margin: 0;
   padding: 12px;
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
-}
-.dsh-cpa-files-root {
-  padding: 0 4px 6px;
-  color: var(--dsw-alias-label-tertiary);
-  font-family: var(--ds-font-family-code);
-  font-size: 12px;
-  overflow-wrap: anywhere;
 }
 .dsh-cpa-sr-only {
   position: absolute;
@@ -1930,6 +1981,34 @@ window.__ModuleLoader__.load({
       }, h('path', { d: 'M4 2.5h5l3 3v8H4z M9 2.5v3h3' }))
     }
 
+    function cpaRepoIcon() {
+      return h('svg', {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      }, h('path', { d: 'M3 3.5h7.5A2.5 2.5 0 0 1 13 6v7.5H5.5A2.5 2.5 0 0 1 3 11z M3 11a2.5 2.5 0 0 1 2.5-2.5H13' }))
+    }
+
+    function cpaRefreshIcon() {
+      return h('svg', {
+        width: 16,
+        height: 16,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      }, h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54 M13 2.5v3h-3' }))
+    }
+
     function renderNote(key, text) {
       return h('div', { key: key, 'data-session-panel-row': '' },
         h('span', { 'data-row-part': 'body' },
@@ -2343,6 +2422,41 @@ window.__ModuleLoader__.load({
         options.push(h('option', { key: project.root, value: project.root },
           project.name + ' — ' + abbreviatePath(project.root, snapshot.home)))
       }
+      let treeContent = null
+      if (transportStatus === 'ready' && root !== '') {
+        if (typeof renderFactorySlot === 'function') {
+          treeContent = renderFactorySlot('sidebar.files.tree', {
+            root,
+            entries: (tabState && Array.isArray(tabState.entries) ? tabState.entries : []).map((entry) => ({
+              path: entry.path,
+              name: entry.name,
+              meta: {
+                kind: entry.kind,
+                hidden: entry.name.startsWith('.') ? true : undefined,
+              },
+            })),
+            expanded: tabState && Array.isArray(tabState.expanded) ? tabState.expanded : [],
+            directories: tabState && tabState.directories
+              ? tabState.directories
+              : { [root]: { loading: true } },
+            onToggle: (entry, expanded) => {
+              if (typeof toggleDirectory === 'function') {
+                toggleDirectory(tab.id, entry.path, expanded)
+              }
+            },
+            onOpen: (entry) => {
+              if (!tab || !tab.actions || typeof tab.actions.openResource !== 'function') return
+              const address = sessionFileAddress(sessionId, entry.path)
+              if (panel && panel.isFloating) tab.actions.openResource(address)
+              else tab.actions.openResource(address, { paneId: panel ? panel.id : undefined })
+            },
+          }, {
+            fallback: h('p', { className: 'dsh-cpa-files-status' }, t('files.treeUnavailable')),
+          })
+        } else {
+          treeContent = h('p', { className: 'dsh-cpa-files-status' }, t('files.treeUnavailable'))
+        }
+      }
       return h(React.Fragment, null,
         h('style', { key: 'style' }, CSS),
         h('div', {
@@ -2352,28 +2466,34 @@ window.__ModuleLoader__.load({
         },
           h('p', { className: 'dsh-cpa-sr-only', role: 'status', 'aria-live': 'polite' }, liveMessage),
           h('div', { key: 'header', className: 'dsh-cpa-files-header' },
-            h('span', { key: 'label', className: 'dsh-cpa-files-label' }, t('files.project')),
-            h('select', {
-              key: 'select',
-              className: 'dsh-cpa-files-select',
-              value: root,
-              disabled: optionProjects.length === 0 || transportStatus !== 'ready',
-              'aria-label': t('files.project'),
-              onChange: (event) => {
-                const value = event && event.target ? event.target.value : ''
-                const project = optionProjects.find((item) => item.root === value)
-                if (project && typeof open === 'function') open(tab.id, project.root, project.name, revision)
-              },
-            }, ...options),
+            h('div', { key: 'picker', className: 'dsh-cpa-files-picker' },
+              cpaRepoIcon(),
+              h('select', {
+                key: 'select',
+                className: 'dsh-cpa-files-select',
+                value: root,
+                disabled: optionProjects.length === 0 || transportStatus !== 'ready',
+                'aria-label': t('files.project'),
+                onChange: (event) => {
+                  const value = event && event.target ? event.target.value : ''
+                  const project = optionProjects.find((item) => item.root === value)
+                  if (project && typeof open === 'function') open(tab.id, project.root, project.name, revision)
+                },
+              }, ...options)),
             h('button', {
               key: 'refresh',
               type: 'button',
               className: 'dsh-cpa-files-refresh',
+              title: t('files.refresh'),
+              'aria-label': t('files.refresh'),
               disabled: transportStatus !== 'ready' || root === '' || loadingDirectory,
               onClick: () => {
                 if (typeof refresh === 'function') refresh(tab.id)
               },
-            }, t('files.refresh'))),
+            }, cpaRefreshIcon())),
+          transportStatus === 'ready' && root !== ''
+            ? h('div', { key: 'root', className: 'dsh-cpa-files-root', title: root }, root)
+            : null,
           h('div', { key: 'body', className: 'dsh-cpa-files-body' },
             transportStatus === 'loading'
               ? h('p', { className: 'dsh-cpa-files-status', role: 'status' }, t('files.loading'))
@@ -2382,38 +2502,7 @@ window.__ModuleLoader__.load({
                 : root === ''
                   ? h('p', { className: 'dsh-cpa-files-status', role: 'status' },
                     optionProjects.length === 0 ? t('files.noProjects') : t('files.choose'))
-                  : h(React.Fragment, null,
-                    h('div', { className: 'dsh-cpa-files-root' }, root),
-                    typeof renderFactorySlot === 'function'
-                      ? renderFactorySlot('sidebar.files.tree', {
-                        root,
-                        entries: (tabState && Array.isArray(tabState.entries) ? tabState.entries : []).map((entry) => ({
-                          path: entry.path,
-                          name: entry.name,
-                          meta: {
-                            kind: entry.kind,
-                            hidden: entry.name.startsWith('.') ? true : undefined,
-                          },
-                        })),
-                        expanded: tabState && Array.isArray(tabState.expanded) ? tabState.expanded : [],
-                        directories: tabState && tabState.directories
-                          ? tabState.directories
-                          : { [root]: { loading: true } },
-                        onToggle: (entry, expanded) => {
-                          if (typeof toggleDirectory === 'function') {
-                            toggleDirectory(tab.id, entry.path, expanded)
-                          }
-                        },
-                        onOpen: (entry) => {
-                          if (!tab || !tab.actions || typeof tab.actions.openResource !== 'function') return
-                          const address = sessionFileAddress(sessionId, entry.path)
-                          if (panel && panel.isFloating) tab.actions.openResource(address)
-                          else tab.actions.openResource(address, { paneId: panel ? panel.id : undefined })
-                        },
-                      }, {
-                        fallback: h('p', { className: 'dsh-cpa-files-status' }, t('files.treeUnavailable')),
-                      })
-                      : null))))
+                  : treeContent)))
     }
 
     function FilesProjectSwitcher(props) {

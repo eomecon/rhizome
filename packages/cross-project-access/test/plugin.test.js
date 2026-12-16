@@ -2577,9 +2577,11 @@ test('ProjectFilesBody renders the project selector and file tree actions', () =
 
   const refreshButton = findNodes(
     element,
-    (node) => node.type === 'button' && textOf(node) === 'files.refresh',
+    (node) => node.type === 'button' && node.props.title === 'files.refresh',
   )[0]
   assert.ok(refreshButton)
+  assert.equal(refreshButton.props['aria-label'], 'files.refresh')
+  assert.equal(textOf(refreshButton), '')
   refreshButton.props.onClick()
   assert.deepEqual(calls.refresh, ['tab1'])
 
@@ -2614,6 +2616,7 @@ test('FilesProjectSwitcher lists Environment projects and opens the project file
   })
   const select = findNodes(element, (node) => node.type === 'select')[0]
   assert.ok(select)
+  assert.equal(select.props['aria-label'], 'files.switchProject')
   const options = findNodes(select, (node) => node.type === 'option')
   assert.equal(options.length, 3)
   select.props.onChange({ target: { value: '/b/repo' } })
