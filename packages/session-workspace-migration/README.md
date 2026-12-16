@@ -1,5 +1,7 @@
 # Session workspace migration
 
+English | [简体中文](README.zh.md)
+
 Moves a DSH session's committed history into another registered workspace.
 
 ## Install

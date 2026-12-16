@@ -1,5 +1,7 @@
 # DSH plugins workspace
 
+English | [简体中文](README.zh.md)
+
 Monorepo containing DeepSeek Harness plugins. Each plugin lives in its own
 directory under `packages/` with an independent `package.json`,
 `cordis.patch.yml`, version, locales, and icon.
