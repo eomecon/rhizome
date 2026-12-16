@@ -3104,6 +3104,8 @@ test('workspace files shortcut uses a tmux-style Ctrl/Cmd+B prefix then P', () =
   assert.equal(T.isWorkspaceFilesPrefix(prefix({ code: 'KeyE', shiftKey: true })), true)
   assert.equal(T.isWorkspaceFilesPrefix(prefix({ code: 'KeyE', shiftKey: false })), false)
   assert.equal(T.isWorkspaceFilesPrefix(prefix({ code: 'KeyE', shiftKey: true, altKey: true })), false)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ code: 'KeyX', shiftKey: true })), true)
+  assert.equal(T.isWorkspaceFilesPrefix(prefix({ code: 'KeyX', shiftKey: false })), false)
   assert.equal(T.isWorkspaceFilesPrefix(prefix({ isComposing: true })), false)
   assert.equal(T.isWorkspaceFilesPrefix(prefix({ defaultPrevented: true })), false)
   const command = (overrides = {}) => ({

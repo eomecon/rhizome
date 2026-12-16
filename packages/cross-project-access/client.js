@@ -1333,7 +1333,7 @@ window.__ModuleLoader__.load({
       if (!(event.metaKey === true || event.ctrlKey === true)) return false
       if (event.altKey === true) return false
       if (event.code === 'KeyB' && event.shiftKey !== true) return true
-      return event.code === 'KeyE' && event.shiftKey === true
+      return event.shiftKey === true && (event.code === 'KeyE' || event.code === 'KeyX')
     }
 
     function isWorkspaceFilesCommand(event) {
