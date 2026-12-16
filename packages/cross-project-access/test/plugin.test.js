@@ -1458,3 +1458,177 @@ test('RegistrationOverlay skips focus restore when the previous focus is disconn
   }
   assert.equal(previous.focused, 0)
 })
+
+function makeApplyContext(options = {}) {
+  const {
+    provideOverlay = true,
+    workspaces = [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }],
+    view = {
+      root: '/a/proj',
+      accesses: [{ path: '/b/x', access: 'read' }],
+      truncated: false,
+      remoteSkipped: false,
+    },
+    picker = {
+      async list(candidate) { return { ok: true, value: { path: candidate, entries: [] } } },
+    },
+  } = options
+  const registrations = []
+  const locales = []
+  const effects = []
+  const sessionsList = snapshotStore({
+    projectionsBySession: { s1: { state: 'ready', values: { crossProjectAccess: view } } },
+  })
+  const workspacesList = snapshotStore({ items: workspaces, state: 'idle', phase: 'ready' })
+  const remotes = {
+    'remote.directoryPicker': picker,
+    'remote.workspace': {
+      async create() { return { ok: true, value: { workspace: { workspaceId: 'w2' }, created: true } } },
+    },
+  }
+  let overlayAvailable = false
+  const ctx = {
+    locale: {
+      bind() { return (key) => key },
+      register(ns, dictionary) {
+        locales.push({ ns, zhKeys: Object.keys(dictionary.zh) })
+        return () => {}
+      },
+    },
+    effect(fn, label) {
+      const cleanup = fn()
+      effects.push({ label, cleanup: typeof cleanup === 'function' ? cleanup : undefined })
+      return cleanup
+    },
+    slots: {
+      inject(name, callback) {
+        if (name === 'shell.overlay' && !provideOverlay) return () => {}
+        const result = callback()
+        return typeof result === 'function' ? result : () => {}
+      },
+      register(definition, component) {
+        registrations.push({ definition, component })
+        return () => {}
+      },
+      spec(name) {
+        return name === 'shell.overlay' && overlayAvailable ? {} : undefined
+      },
+    },
+    sessions: { list: sessionsList, async refreshProjections() {} },
+    workspaces: { list: workspacesList },
+    remote: { $host: { home: '/home/u' } },
+    get(name) { return remotes[name] },
+    on() { return () => {} },
+  }
+  return { ctx, registrations, locales, effects, sessionsList, workspacesList, remotes }
+}
+
+test('apply registers locale, environment row, overlay, and lazily creates controllers', async () => {
+  const fixture = makeApplyContext()
+  plugin.apply(fixture.ctx)
+  assert.equal(fixture.locales[0].ns, 'crossProjectAccess')
+  assert.ok(fixture.locales[0].zhKeys.includes('dialog.title'))
+  const overlayReg = fixture.registrations.find((entry) => entry.definition.name === 'shell.overlay')
+  assert.ok(overlayReg)
+  assert.equal(overlayReg.definition.id, 'cross-project-access.dialog')
+  assert.equal(overlayReg.definition.locale, 'crossProjectAccess')
+  const rowReg = fixture.registrations.find((entry) =>
+    entry.definition.name === 'conversation.session.panel.environment.row')
+  assert.ok(rowReg)
+  assert.equal(rowReg.definition.id, 'cross-project-access.external')
+  assert.equal(rowReg.definition.order, 5)
+  assert.equal(rowReg.definition.locale, 'crossProjectAccess')
+  const face1 = rowReg.definition.inject('s1')
+  const face2 = rowReg.definition.inject('s1')
+  for (const name of ['useCross', 'ensure', 'attach', 'detach', 'setExpanded', 'openRegister']) {
+    assert.equal(typeof face1[name], 'function', `missing face.${name}`)
+  }
+  face1.ensure()
+  await waitFor(() => face1.useCross((value) => value).phase === 'ready')
+  const snapshot = face2.useCross((value) => value)
+  assert.deepEqual(snapshot.other, ['/b/x'])
+  assert.equal(snapshot.canRegister, true)
+  face1.attach()
+  face1.detach()
+  for (const effect of fixture.effects) {
+    if (effect.cleanup) effect.cleanup()
+  }
+})
+
+test('apply disables registration when shell.overlay is not provided', async () => {
+  const fixture = makeApplyContext({ provideOverlay: false })
+  plugin.apply(fixture.ctx)
+  assert.equal(fixture.registrations.some((entry) => entry.definition.name === 'shell.overlay'), false)
+  const rowReg = fixture.registrations.find((entry) =>
+    entry.definition.name === 'conversation.session.panel.environment.row')
+  const face = rowReg.definition.inject('s1')
+  face.attach()
+  await waitFor(() => face.useCross((value) => value).phase === 'ready')
+  assert.equal(face.useCross((value) => value).canRegister, false)
+  for (const effect of fixture.effects) {
+    if (effect.cleanup) effect.cleanup()
+  }
+})
+
+test('apply wiring opens the dialog only while mounted and resumes queued prompts after reattach', async () => {
+  const previousStorage = globalThis.localStorage
+  globalThis.localStorage = memoryStorage()
+  const picker = {
+    async list(candidate) {
+      if (candidate === '/b/repo/src/a.js' || candidate === '/b/repo2/src/b.js') {
+        return { ok: false, error: { code: 'directory-picker/unreadable' } }
+      }
+      if (candidate === '/b/repo' || candidate === '/b/repo2') {
+        return { ok: true, value: { path: candidate, entries: [{ name: '.git' }] } }
+      }
+      return { ok: true, value: { path: candidate, entries: [] } }
+    },
+  }
+  const fixture = makeApplyContext({
+    picker,
+    view: {
+      root: '/a/proj',
+      accesses: [
+        { path: '/b/repo/src/a.js', access: 'read' },
+        { path: '/b/repo2/src/b.js', access: 'read' },
+      ],
+      truncated: false,
+      remoteSkipped: false,
+    },
+  })
+  let row
+  try {
+    plugin.apply(fixture.ctx)
+    const rowDef = fixture.registrations.find((entry) =>
+      entry.definition.name === 'conversation.session.panel.environment.row').definition
+    const overlayDef = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay').definition
+    const dialogState = () => overlayDef.inject().dialog.get()
+    row = rowDef.inject('s1')
+    row.attach()
+    await waitFor(() => dialogState().current !== null)
+    assert.equal(dialogState().current.root, '/b/repo')
+    assert.equal(dialogState().queue.length, 1)
+    assert.equal(dialogState().queue[0].root, '/b/repo2')
+
+    row.detach()
+    overlayDef.inject().cancel()
+    assert.equal(dialogState().current, null, 'unmounted session must not open the queued prompt')
+    assert.equal(dialogState().queue.length, 1)
+    assert.equal(dialogState().queue[0].root, '/b/repo2')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(dialogState().current, null)
+
+    row.attach()
+    await waitFor(() => dialogState().current !== null)
+    assert.equal(dialogState().current.root, '/b/repo2')
+    assert.equal(dialogState().queue.length, 0)
+  } finally {
+    if (row) row.detach()
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+    if (previousStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previousStorage
+  }
+})

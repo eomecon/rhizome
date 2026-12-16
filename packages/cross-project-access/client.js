@@ -1347,6 +1347,14 @@ window.__ModuleLoader__.load({
               }, current.busy === true ? t('dialog.busy') : t('dialog.confirm'))))))
     }
 
+    function isWorkspaceRootRegistered(ctx, root) {
+      const state = ctx.workspaces && ctx.workspaces.list ? ctx.workspaces.list.getSnapshot() : undefined
+      const items = state && Array.isArray(state.items) ? state.items : []
+      const key = pathKey(root)
+      return items.some((workspace) =>
+        workspace && typeof workspace.path === 'string' && pathKey(workspace.path) === key)
+    }
+
     const __testing = {
       normalizeAbsolute,
       parentOf,
@@ -1372,7 +1380,62 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'sessions', 'workspaces', 'remote'],
       apply(ctx) {
+        const t = ctx.locale.bind(NS)
+        const storage = browserStorage()
+        let overlayAvailable = false
+        const controllers = new Map()
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'cross-project-access.locale')
+        const promptManager = createPromptManager({
+          storage,
+          t,
+          getRemote: () => (typeof ctx.get === 'function' ? ctx.get('remote.workspace') : undefined),
+          isOverlayAvailable: () => overlayAvailable,
+          isRegistered: (root) => isWorkspaceRootRegistered(ctx, root),
+          isSessionMounted: (sessionId) => {
+            const controller = controllers.get(sessionId)
+            return controller !== undefined && controller.canShowPrompt() === true
+          },
+        })
+        const controllerOf = (sessionId) => {
+          let controller = controllers.get(sessionId)
+          if (controller === undefined) {
+            controller = createSessionController(ctx, sessionId, promptManager)
+            controllers.set(sessionId, controller)
+          }
+          return controller
+        }
+        ctx.effect(() => () => {
+          for (const controller of controllers.values()) controller.dispose()
+          controllers.clear()
+          promptManager.dispose()
+        }, 'cross-project-access.controllers')
+        ctx.slots.inject('shell.overlay', () => {
+          overlayAvailable = true
+          for (const controller of controllers.values()) controller.evaluate()
+          if (typeof promptManager.resume === 'function') promptManager.resume()
+          const dispose = ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'cross-project-access.dialog',
+            locale: NS,
+            inject: () => ({
+              dialog: promptManager.store,
+              confirm: promptManager.confirm,
+              cancel: promptManager.cancel,
+            }),
+          }, RegistrationOverlay)
+          return () => {
+            overlayAvailable = false
+            for (const controller of controllers.values()) controller.evaluate()
+            if (typeof dispose === 'function') dispose()
+          }
+        })
+        ctx.slots.inject('conversation.session.panel.environment.row', () => ctx.slots.register({
+          name: 'conversation.session.panel.environment.row',
+          id: 'cross-project-access.external',
+          order: 5,
+          locale: NS,
+          inject: (sessionId) => controllerOf(sessionId).face(),
+        }, EnvironmentRow))
       },
       __testing,
     }
