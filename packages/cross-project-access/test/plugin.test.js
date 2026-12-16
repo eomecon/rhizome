@@ -345,7 +345,28 @@ test('suppression manager merges Host config, dedupes, unsuppresses, and normali
   assert.equal(capped.length, 200)
   assert.equal(capped[0], '/p5')
   assert.equal(capped[199], '/p204')
+  assert.deepEqual(T.normalizeSuppressed(['C:\\Repo\\', 'c:\\repo']), ['C:\\Repo'])
   manager.dispose()
+})
+
+test('suppression manager binds a form that appears later and preserves ready entries', async () => {
+  const unbound = T.createSuppressionManager({ form: null })
+  assert.equal(unbound.store.get().available, false)
+  assert.equal(unbound.isLoading(), false)
+  const form = fakeConfigForm(['/b/repo'])
+  unbound.setForm(form)
+  assert.equal(unbound.store.get().available, true)
+  assert.equal(unbound.isLoading(), false)
+  assert.equal(unbound.isSuppressed('/b/repo'), true)
+  form.setSnapshot({ status: 'unavailable' })
+  assert.equal(unbound.store.get().available, false)
+  assert.deepEqual(unbound.store.get().entries, ['/b/repo'])
+  assert.equal(unbound.isSuppressed('/b/repo'), true)
+  assert.equal(unbound.blocksPrompt('/b/repo'), true)
+  unbound.setForm(null)
+  assert.equal(unbound.store.get().available, false)
+  assert.equal(unbound.isSuppressed('/b/repo'), true)
+  unbound.dispose()
 })
 
 test('suppression manager blocks prompts while loading and surfaces write failures', async () => {
@@ -411,6 +432,74 @@ test('prompt manager drops a current or queued prompt once its root becomes supp
   assert.equal(solo.store.get().current, null)
   assert.equal(solo.store.get().queue.length, 0)
   assert.deepEqual(T.readPrompted(soloStorage), [])
+})
+
+test('prompt manager gates automatic prompts while suppression loads but honors manual registration', () => {
+  const remote = { async create() { return { ok: true, value: { created: true } } } }
+  let gated = true
+  const pm = T.createPromptManager({
+    storage: memoryStorage(),
+    t,
+    getRemote: () => remote,
+    isOverlayAvailable: () => true,
+    isRegistered: () => false,
+    isPromptGated: () => gated,
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  assert.equal(pm.store.get().current, null)
+  assert.equal(pm.store.get().queue.length, 0)
+  pm.openForce('s1', '/b/repo', 'repo')
+  assert.equal(pm.store.get().current.root, '/b/repo')
+  pm.resume()
+  assert.equal(pm.store.get().current.root, '/b/repo', 'manually opened prompts are not closed by the loading gate')
+
+  let gated2 = false
+  const storage2 = memoryStorage()
+  const pm2 = T.createPromptManager({
+    storage: storage2,
+    t,
+    getRemote: () => remote,
+    isOverlayAvailable: () => true,
+    isRegistered: () => false,
+    isPromptGated: () => gated2,
+  })
+  pm2.enqueue('s1', '/b/repo', 'repo')
+  assert.equal(pm2.store.get().current.root, '/b/repo')
+  gated2 = true
+  pm2.resume()
+  assert.equal(pm2.store.get().current, null)
+  assert.equal(pm2.store.get().queue.length, 1)
+  gated2 = false
+  pm2.resume()
+  assert.equal(pm2.store.get().current.root, '/b/repo')
+  assert.deepEqual(T.readPrompted(storage2), [])
+})
+
+test('prompt manager drops a failed registration dialog whose root becomes suppressed while busy', async () => {
+  const storage = memoryStorage()
+  let blocked = false
+  let resolveCreate
+  const remote = {
+    create() {
+      return new Promise((resolve) => { resolveCreate = resolve })
+    },
+  }
+  const pm = T.createPromptManager({
+    storage,
+    t,
+    getRemote: () => remote,
+    isOverlayAvailable: () => true,
+    isRegistered: (root) => blocked && root === '/b/repo',
+  })
+  pm.enqueue('s1', '/b/repo', 'repo')
+  const pending = pm.confirm()
+  assert.equal(pm.store.get().current.busy, true)
+  blocked = true
+  resolveCreate({ ok: false, error: { code: 'workspace/create-failed' } })
+  await pending
+  assert.equal(pm.store.get().current, null)
+  assert.equal(pm.store.get().queue.length, 0)
+  assert.deepEqual(T.readPrompted(storage), [])
 })
 
 function snapshotStore(initial) {
@@ -1310,6 +1399,18 @@ test('EnvironmentRow suppresses projects and manages the suppressed list', () =>
     0,
   )
 
+  const readOnly = renderEnvironment(snapshot, {
+    useSuppression: (selector) => selector({ ...suppression, writable: false }),
+  })
+  assert.equal(
+    findNodes(readOnly.element, (node) => node.type === 'button' && textOf(node) === 'action.suppress').length,
+    0,
+  )
+  assert.equal(
+    findNodes(readOnly.element, (node) => node.type === 'button' && textOf(node) === 'action.manage').length,
+    0,
+  )
+
   const unavailable = renderEnvironment(snapshot, {
     useSuppression: (selector) => selector({ ...suppression, available: false }),
   })
@@ -1782,6 +1883,7 @@ function makeApplyContext(options = {}) {
   const {
     provideOverlay = true,
     provideConfigForms = true,
+    deferConfigForms = false,
     suppressed = [],
     workspaces = [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }],
     view = {
@@ -1799,6 +1901,8 @@ function makeApplyContext(options = {}) {
   const effects = []
   const form = options.configForm ?? fakeConfigForm(suppressed)
   const configFormsCalls = []
+  const configFormsInjections = []
+  let configFormsEnabled = false
   const sessionsList = snapshotStore({
     projectionsBySession: { s1: { state: 'ready', values: { crossProjectAccess: view } } },
   })
@@ -1861,10 +1965,25 @@ function makeApplyContext(options = {}) {
     workspaces: { list: workspacesList },
     remote: { $host: { home: '/home/u' } },
     get(name) { return remotes[name] },
+    inject(services, callback) {
+      if (!Array.isArray(services) || !services.includes('configForms')) return () => {}
+      configFormsInjections.push(callback)
+      if (provideConfigForms && !deferConfigForms) invokeConfigForms()
+      return () => {}
+    },
     on() { return () => {} },
+  }
+  function invokeConfigForms() {
+    if (!provideConfigForms || configFormsEnabled) return
+    configFormsEnabled = true
+    for (const callback of configFormsInjections) {
+      const scope = { ...ctx, configForms: remotes.configForms }
+      callback(scope)
+    }
   }
   return {
     ctx, registrations, locales, effects, sessionsList, workspacesList, remotes, form, configFormsCalls,
+    enableConfigForms: invokeConfigForms,
     fireOverlayDispose() {
       const dispose = overlayDisposer
       overlayDisposer = undefined
@@ -2177,5 +2296,43 @@ test('apply hides suppression controls when configForms is unavailable', async (
   assert.equal(await face.suppress('/b/repo'), false)
   for (const effect of fixture.effects) {
     if (effect.cleanup) effect.cleanup()
+  }
+})
+
+test('apply binds configForms that appear after startup and filters hidden projects', async () => {
+  const workspaces = [
+    { workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] },
+    { workspaceId: 'w2', title: 'Lib', path: '/b/lib', sessionIds: [] },
+  ]
+  const fixture = makeApplyContext({
+    provideConfigForms: true,
+    deferConfigForms: true,
+    configForm: fakeConfigForm(['/b/lib']),
+    workspaces,
+    view: {
+      root: '/a/proj',
+      accesses: [{ path: '/b/lib/x', access: 'read' }],
+      truncated: false,
+      remoteSkipped: false,
+    },
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    const rowDef = fixture.registrations.find((entry) =>
+      entry.definition.name === 'conversation.session.panel.environment.row').definition
+    const row = rowDef.inject('s1')
+    row.attach()
+    await waitFor(() => row.useCross((value) => value).phase === 'ready')
+    assert.deepEqual(row.useCross((value) => value).registered.map((entry) => entry.root), ['/b/lib'])
+    assert.equal(row.useSuppression((value) => value).available, false)
+
+    fixture.enableConfigForms()
+    await waitFor(() => row.useSuppression((value) => value).available === true)
+    await waitFor(() => row.useCross((value) => value).registered.length === 0)
+    assert.equal(row.useSuppression((value) => value).entries.includes('/b/lib'), true)
+  } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
   }
 })

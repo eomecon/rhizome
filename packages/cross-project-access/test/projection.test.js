@@ -230,3 +230,26 @@ test('Config exposes the Host-shared suppressed project roots', () => {
   assert.deepEqual(host.Config({ suppressed: ['/b/repo'] }).suppressed.get(), ['/b/repo'])
   assert.throws(() => host.Config({ suppressed: [1] }))
 })
+
+test('apply disables the auto-generated settings page when settings is available', async () => {
+  let configured
+  const ctx = {
+    fiber: {},
+    sessionProjections: { async register() {} },
+    inject(services, callback) {
+      assert.deepEqual(services, ['settings'])
+      callback({
+        effect(fn) { return fn() },
+        settings: {
+          configure(policy, owner) {
+            configured = { policy, owner }
+            return () => {}
+          },
+        },
+      })
+    },
+  }
+  await host.apply(ctx)
+  assert.deepEqual(configured.policy, { auto: false })
+  assert.equal(configured.owner, ctx.fiber)
+})

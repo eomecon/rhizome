@@ -589,7 +589,7 @@ window.__ModuleLoader__.load({
     }
 
     function createSuppressionManager(options = {}) {
-      const { form = null } = options
+      let form = options.form ?? null
       const initial = form && typeof form.getSnapshot === 'function' ? form.getSnapshot() : undefined
       const store = createStore({
         available: form !== null && initial !== undefined && initial.status !== 'unavailable',
@@ -611,9 +611,9 @@ window.__ModuleLoader__.load({
         const snapshot = form.getSnapshot()
         const status = snapshot && typeof snapshot.status === 'string' ? snapshot.status : 'unavailable'
         const current = store.get()
-        const entries = status === 'ready' && snapshot.value && typeof snapshot.value === 'object'
-          ? normalizeSuppressed(snapshot.value.suppressed)
-          : []
+        const entries = status === 'ready'
+          ? normalizeSuppressed(snapshot.value && typeof snapshot.value === 'object' ? snapshot.value.suppressed : undefined)
+          : current.entries
         store.set({
           ...current,
           available: status !== 'unavailable',
@@ -626,6 +626,31 @@ window.__ModuleLoader__.load({
       let unsubscribe = () => {}
       if (form !== null && typeof form.subscribe === 'function') {
         unsubscribe = form.subscribe(sync)
+      }
+
+      function setForm(nextForm) {
+        if (disposed) return
+        const normalized = nextForm && typeof nextForm.getSnapshot === 'function' ? nextForm : null
+        if (normalized === form) return
+        unsubscribe()
+        form = normalized
+        unsubscribe = form !== null && typeof form.subscribe === 'function'
+          ? form.subscribe(sync)
+          : () => {}
+        if (form === null) {
+          store.set({ ...store.get(), available: false, status: 'unavailable', writable: false })
+          return
+        }
+        sync()
+      }
+
+      function clearForm(expected) {
+        if (expected !== undefined && form !== expected) return
+        setForm(null)
+      }
+
+      function isLoading() {
+        return form !== null && store.get().status === 'loading'
       }
 
       function canEdit() {
@@ -644,7 +669,7 @@ window.__ModuleLoader__.load({
         if (form === null) return false
         const state = store.get()
         if (state.status === 'loading') return true
-        return state.status === 'ready' && isSuppressed(root)
+        return isSuppressed(root)
       }
 
       function updateEntries(mutator) {
@@ -716,7 +741,8 @@ window.__ModuleLoader__.load({
       function openManage() {
         if (disposed) return
         const state = store.get()
-        if (!state.overlayAvailable || state.available !== true || state.status !== 'ready' || state.busy) return
+        if (!state.overlayAvailable || state.available !== true || state.status !== 'ready'
+          || state.writable !== true || state.busy) return
         store.set({ ...state, manageOpen: true, error: null })
       }
 
@@ -740,6 +766,9 @@ window.__ModuleLoader__.load({
         isSuppressed,
         blocksPrompt,
         canEdit,
+        setForm,
+        clearForm,
+        isLoading,
         setOverlayAvailable,
         openManage,
         closeManage,
@@ -755,6 +784,7 @@ window.__ModuleLoader__.load({
         isOverlayAvailable,
         isRegistered,
         isSessionMounted,
+        isPromptGated,
       } = options
       const store = createStore({ current: null, queue: [] })
       let disposed = false
@@ -797,9 +827,19 @@ window.__ModuleLoader__.load({
         }
       }
 
+      function isGated() {
+        if (typeof isPromptGated !== 'function') return false
+        try {
+          return isPromptGated() === true
+        } catch {
+          return true
+        }
+      }
+
       function enqueue(sessionId, root, name, force) {
         if (!canPrompt()) return
         if (isRegisteredRoot(root)) return
+        if (force !== true && isGated()) return
         const key = promptKey(sessionId, root)
         if (!force && readPrompted(storage).includes(key)) return
         const snapshot = store.get()
@@ -837,6 +877,10 @@ window.__ModuleLoader__.load({
           const item = queue.shift()
           const key = promptKey(item.sessionId, item.root)
           if (isRegisteredRoot(item.root)) continue
+          if (item.force !== true && isGated()) {
+            deferred.push(item)
+            continue
+          }
           if (!item.force && readPrompted(storage).includes(key)) continue
           if (!isSessionOpen(item.sessionId)) {
             deferred.push(item)
@@ -896,7 +940,10 @@ window.__ModuleLoader__.load({
         const current = snapshot.current
         if (current !== null) {
           if (current.busy) return
-          if (isRegisteredRoot(current.root) || !canPrompt() || !isSessionOpen(current.sessionId)) {
+          if (isRegisteredRoot(current.root)
+            || (current.force !== true && isGated())
+            || !canPrompt()
+            || !isSessionOpen(current.sessionId)) {
             requeueCurrent(snapshot)
             advance()
             return
@@ -946,6 +993,11 @@ window.__ModuleLoader__.load({
             store.set({ current: null, queue: latest.queue })
             advance()
           }
+          return
+        }
+        if (stillCurrent && isRegisteredRoot(current.root)) {
+          store.set({ current: null, queue: latest.queue })
+          advance()
           return
         }
         const failure = result ? result.error : undefined
@@ -1567,6 +1619,7 @@ window.__ModuleLoader__.load({
         const canManage = suppression !== null
           && suppression.available === true
           && suppression.status === 'ready'
+          && suppression.writable === true
           && suppression.busy !== true
           && typeof openSuppressManager === 'function'
         children.push(h('div', { key: 'suppressed', 'data-session-panel-row': '' },
@@ -1820,22 +1873,14 @@ window.__ModuleLoader__.load({
         let overlayAvailable = false
         const controllers = new Map()
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'cross-project-access.locale')
-        const configForms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
-        let suppressionForm = null
-        if (configForms && typeof configForms.get === 'function') {
-          try {
-            suppressionForm = configForms.get(SETTINGS_NAMESPACE)
-          } catch {
-            suppressionForm = null
-          }
-        }
-        const suppression = createSuppressionManager({ form: suppressionForm })
+        const suppression = createSuppressionManager({ form: null })
         const promptManager = createPromptManager({
           storage,
           t,
           getRemote: () => (typeof ctx.get === 'function' ? ctx.get('remote.workspace') : undefined),
           isOverlayAvailable: () => overlayAvailable,
-          isRegistered: (root) => isWorkspaceRootRegistered(ctx, root) || suppression.blocksPrompt(root),
+          isRegistered: (root) => isWorkspaceRootRegistered(ctx, root) || suppression.isSuppressed(root),
+          isPromptGated: () => suppression.isLoading(),
           isSessionMounted: (sessionId) => {
             const controller = controllers.get(sessionId)
             return controller !== undefined && controller.canShowPrompt() === true
@@ -1851,6 +1896,37 @@ window.__ModuleLoader__.load({
             suppression.dispose()
           }
         }, 'cross-project-access.suppression')
+        const bindSuppressionForm = (scope) => {
+          let form = null
+          try {
+            const configForms = scope && scope.configForms !== undefined
+              ? scope.configForms
+              : (scope && typeof scope.get === 'function' ? scope.get('configForms') : undefined)
+            if (configForms && typeof configForms.get === 'function') {
+              form = configForms.get(SETTINGS_NAMESPACE)
+            }
+          } catch {
+            form = null
+          }
+          suppression.setForm(form)
+          if (form !== null && scope && typeof scope.effect === 'function') {
+            scope.effect(() => () => { suppression.clearForm(form) }, 'cross-project-access.configForm')
+          }
+        }
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['configForms'], (scope) => { bindSuppressionForm(scope) })
+        } else {
+          let fallbackForm = null
+          try {
+            const configForms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
+            if (configForms && typeof configForms.get === 'function') {
+              fallbackForm = configForms.get(SETTINGS_NAMESPACE)
+            }
+          } catch {
+            fallbackForm = null
+          }
+          suppression.setForm(fallbackForm)
+        }
         const controllerOf = (sessionId) => {
           let controller = controllers.get(sessionId)
           if (controller === undefined) {

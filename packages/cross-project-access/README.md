@@ -42,17 +42,22 @@ permissions.
 
 ## Hiding projects
 
-Every project row has a **Hide** button. Hidden projects are saved in the DSH
-Host settings document for this plugin (`cross-project-access`, field
+Every project row has a **Hide** button when the Host config form is writable
+and the shell overlay is available. Hidden projects are saved in the DSH Host
+settings document for this plugin (`cross-project-access`, field
 `suppressed`) and are shared by every browser using that Host. Hidden projects
 are removed from **Environment**, do not open the registration dialog, and any
-queued or open registration dialog for that project is closed.
+queued or non-busy open registration dialog for that project is closed; an
+in-flight registration dialog is not reopened after its request settles if the
+project was hidden meanwhile.
 
 When at least one project is hidden, **Environment** shows a muted
 `N hidden` row with a **Manage** button. The management dialog lists hidden
 projects and restores them one at a time. Hiding requires the Host config form
 and the shell overlay; when either is unavailable those controls are hidden or
-disabled and the normal project rows still work.
+disabled and the normal project rows still work. Automatic registration prompts
+wait while the Host config form is still loading; manually clicking
+**Register as workspace** still works.
 
 ## Limitations
 

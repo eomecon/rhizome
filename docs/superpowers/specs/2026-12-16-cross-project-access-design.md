@@ -43,7 +43,7 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 1. **Host 入口**（`index.js`）：注册一个 session projection，从会话日志纯函数地提取外部路径。
 2. **Client 入口**（`client.js`）：读取该 projection，对路径做项目分类，注册 Environment 行，并渲染自动注册确认窗与屏蔽管理界面。
 
-Host 入口额外导出 schemastery `Config`，包含 volatile 字段 `suppressed: string[]`（项目根目录规范化路径，默认空数组），并把该字段通过 DSH 设置配置表单暴露给浏览器。Client 通过 `ctx.configForms.get('cross-project-access')` 读写该字段；该设置由 Host 持久化并跨浏览器共享。
+Host 入口额外导出 schemastery `Config`，包含 volatile 字段 `suppressed: string[]`（项目根目录规范化路径，默认空数组），并把该字段通过 DSH 设置配置表单暴露给浏览器。Client 通过 Cordis `ctx.inject(['configForms'], ...)` 取得 `configForms` 服务，再调用 `configForms.get('cross-project-access')` 读写该字段；该设置由 Host 持久化并跨浏览器共享。
 
 不新增自定义 Host Remote。Client 端只使用 DSH 现有的公开 Remote 和服务：
 
@@ -267,8 +267,8 @@ Client 入口返回 `{ inject, apply }`：
 ### 6.4 项目屏蔽
 
 - Host 配置字段 `suppressed: string[]` 保存规范化后的项目根目录路径，默认 `[]`，最多保留 200 条（超出时丢弃最旧记录，按写入顺序 FIFO）。
-- Client 通过 `ctx.configForms.get('cross-project-access')` 订阅配置快照并写回该字段；写入失败时在管理对话框内显示本地化错误，不假装成功。
-- 配置状态为 `loading` 时暂不弹出注册确认窗，并禁止屏蔽操作；状态不可用或不可写时，屏蔽控件隐藏或禁用，普通显示功能不受影响。
+- Client 通过可选注入 `configForms` 服务并调用 `get('cross-project-access')` 订阅配置快照、写回该字段；配置表单晚到或替换时重新绑定，旧服务卸载时保留最近一次已接受的屏蔽列表用于过滤。写入失败时在管理对话框内显示本地化错误，不假装成功。
+- 配置状态为 `loading` 时自动注册确认窗暂缓，并禁止屏蔽操作；用户手动点击行内“注册为工作区”仍可打开确认窗，配置就绪后若项目被屏蔽则移除该对话框且不写提示记录。状态不可用或不可写时，屏蔽控件隐藏或禁用，普通显示功能不受影响；已加载的屏蔽列表继续生效。
 - 匹配规则：按项目根目录路径比较（`pathKey`，Windows 大小写不敏感）；已注册工作区和未注册 git 项目都适用。取消屏蔽后条目重新出现；若该项目从未记录过提示，未注册 git 项目会再次参与自动确认窗流程。
 - 被屏蔽项目的注册确认窗不得显示：已排队或正在显示（非忙碌）的对话框会被移除或重新排队并按屏蔽规则跳过，且不写入“已提示”记录。正在提交注册（busy）的对话框保持现状，直到注册操作结束。
 - 管理对话框通过 `shell.overlay` 注册，支持列表、逐项取消屏蔽、Escape/遮罩关闭（非忙碌时）、焦点进入与恢复，以及写入中的禁用状态。
