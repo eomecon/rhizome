@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session workspace migration",
+    "description": "Move a session's complete history into another workspace from the session row menu. Creates a new session in the target workspace, archives the original session, and opens the new session. Supports ordinary, idle, non-blank sessions; subagent and side child sessions are not migrated."
+  }
+}

@@ -1,0 +1,17 @@
+# Session workspace migration
+
+Moves a DSH session's committed history into another registered workspace.
+
+## Usage
+
+Open the **...** menu (or the context menu) on an ordinary session row and choose **Move to another workspace**. Select a target workspace in the dialog and confirm. The plugin creates a new session in the target workspace with the full history, attaches it there, archives the original session, and opens the new session.
+
+The action is backed by the internal slash command `/migrate-workspace <workspaceId>`. The command is used as the Host bridge for the Web action and also appears in slash-command discovery.
+
+## Limits
+
+- The migrated session receives a new session id; the original session is retained and archived.
+- Only ordinary, idle, non-blank sessions are supported. Running sessions must be stopped first.
+- Subagent and side child sessions are not migrated; the new session keeps any inherited references to their original history.
+- The target must already be a registered workspace whose directory exists on the Host.
+- If attaching or archiving fails after the copy was persisted, the dialog reports the partial result; the original session may need to be archived manually.
