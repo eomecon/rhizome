@@ -147,6 +147,7 @@ Client 入口返回 `{ inject, apply }`：
 - **必需服务**：`slots`、`locale`、`sessions`、`workspaces`、`remote`。Cordis 在缺少任一必需服务时不激活插件。
 - **可选能力**（缺失时降级）：
   - `remote.directoryPicker` 及其 `list` 方法、`remote.workspaceFiles` 及其 `stat` 方法、`remote.workspace` 及其 `create` 方法：它们是 `remote` 服务下按需出现的命名空间，通过 `ctx.get(...)` 探测；缺失或调用返回能力错误时按 5.5 处理。
+  - 这些可选命名空间由 `dsh-api-remotes` 异步挂载；在每次分类和弹窗检查时用 `ctx.get(...)` 重新探测，不只在 `apply` 时探测一次。
   - `ctx.remote.$host.home`：是必需 `remote` 服务上的普通属性，不是 Cordis 服务，首个连接帧到达前为 `undefined`；其变化通过订阅 `connection/reset`（见 5.4）重新发布到界面。
   - `shell.overlay`：是槽位声明，不是 Cordis 服务，不能用 `ctx.get('shell.overlay')` 探测。覆盖层通过 `ctx.slots.inject('shell.overlay', () => ...)` 注册；该注册回调执行（或 `ctx.slots.spec('shell.overlay') !== undefined`）即视为可用；槽位声明不存在时回调不执行，视为不可用。
 - `sessions`、`workspaces` 的快照通过 `ctx.effect` 订阅；订阅句柄随插件卸载释放。
@@ -190,7 +191,7 @@ Client 入口返回 `{ inject, apply }`：
 刷新规则：
 
 - 控制器在首次被需要时开始订阅 `ctx.sessions.list`、`ctx.workspaces.list` 和 `connection/reset`（`ctx.on`）；订阅句柄随控制器/插件释放。
-- 工作区就绪门禁：只有当工作区快照 `phase === 'ready'` 且 `state !== 'error'` 时才允许分类和自动弹确认窗。`phase === 'pending'` 时即使 `items` 为空也不能把路径判为未注册，控制器保持 `idle`。`phase !== 'ready'` 且 `state === 'error'` 时控制器为 `unavailable`。`phase === 'ready'` 后若出现刷新错误，保留最近一次 ready 基线的分类结果，但不自动弹注册窗（行内注册按钮也暂时隐藏），直到快照恢复为无错误；工作区快照再次 `ready` 时触发重新分类。
+- 工作区就绪门禁：只有当工作区快照 `phase === 'ready'` 且 `state !== 'error'` 时才允许分类和自动弹确认窗。`phase === 'pending'` 时即使 `items` 为空也不能把路径判为未注册，控制器保持 `idle`。`phase !== 'ready'` 且 `state === 'error'` 时控制器为 `unavailable`。`phase === 'ready'` 后若出现刷新错误，保留最近一次 ready 基线的分类结果，但不自动弹注册窗（行内注册按钮也暂时隐藏），直到快照恢复为无错误；工作区快照恢复为无错误（`state` 离开 `error`；`phase` 是单调的 `pending → ready`，不会回到 `pending`）时触发重新分类。
 - projection 读取：当 `projectionsBySession[sessionId]` 缺失、无 `crossProjectAccess` 值或 `state === 'loading'` 时，调用一次 `ctx.sessions.refreshProjections(sessionId)`；每个控制器生命周期内对同一缺失状态只调用一次，后续靠快照更新。显式刷新尚未完成且没有可用值时，`phase === 'idle'`；刷新结束后仍无可用值，或快照 `state` 为 `error` / `migration-required` 时，`phase === 'unavailable'`。
 - 只要存在可用的 `crossProjectAccess` 值且工作区门禁允许，任何投影值引用变化或工作区列表（含路径、标题、`sessionIds`）变化都触发重新分类。输入未变则不重算。
 - `connection/reset` 触发时重新发布快照（`ctx.remote.$host.home` 等 Host 事实可能变化）；工作区与投影输入引用未变时不重新分类，界面上的 `~` 缩写随新 home 更新。
@@ -228,7 +229,7 @@ Client 入口返回 `{ inject, apply }`：
   - 未注册 git 项目：显示目录名、缩写路径、访问标签、“未注册”标记；当 `remote.workspace` 和 `shell.overlay` 可用时显示“注册为工作区”文本按钮，点击重新打开确认窗。
   - 其他外部路径：一行“其他外部路径” + 数量；显示前三个缩写路径；`title` 属性列出全部完整路径。
   - 每行的 `title`/悬停说明包含“按工具调用参数统计的尝试访问”。
-- 条目超过 5 个时，只显示前 5 个，并使用 `conversation.session.panel.fold` Component Factory 渲染折叠控件（`renderFactorySlot('conversation.session.panel.fold', { expanded, label, name, onToggle })`）；遵循宿主的折叠规则：控件本身占一行，因此只在放不下的行数至少为 2 时才折叠。折叠状态保存在该会话控制器/组件本地 store 中，面板隐藏后重新显示时保留。
+- 当条目总数使放不下的行数至少为 2（即总数至少为 7）时，只显示前 5 个，并使用 `conversation.session.panel.fold` Component Factory 渲染折叠控件（`renderFactorySlot('conversation.session.panel.fold', { expanded, label, name, onToggle })`）；放不下的行数少于 2 时全部显示。折叠状态保存在该会话控制器/组件本地 store 中，面板隐藏后重新显示时保留。
 - `truncated === true` 时在末尾显示“还有更多路径未列出”。
 - `remoteSkipped === true` 时显示一行弱化的提示：“未跟踪远端执行主机上的访问”。
 - 样式使用 `--dsw-alias-*` 主题 token；不引用 Harness Client 包作为模块；图标使用内联 SVG。
