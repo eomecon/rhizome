@@ -205,6 +205,194 @@ window.__ModuleLoader__.load({
       return best
     }
 
+    function abortError() {
+      const error = new Error('aborted')
+      error.name = 'AbortError'
+      return error
+    }
+
+    function splitByWorkspace(accesses, workspaces, currentWorkspaceId) {
+      const registered = []
+      const registeredByKey = new Map()
+      const pending = []
+      const entries = Array.isArray(accesses) ? accesses : []
+      for (const entry of entries) {
+        if (!entry || typeof entry.path !== 'string') continue
+        const access = entry.access === 'write' ? 'write' : entry.access === 'read' ? 'read' : null
+        if (access === null) continue
+        const path = normalizeAbsolute(entry.path)
+        if (typeof path !== 'string' || path.length === 0 || !isAbsolute(path)) continue
+        const workspace = matchWorkspace(path, workspaces, currentWorkspaceId)
+        if (workspace) {
+          let item = registeredByKey.get(workspace.workspaceId)
+          if (!item) {
+            item = {
+              workspaceId: workspace.workspaceId,
+              title: workspace.title,
+              root: normalizeAbsolute(workspace.path),
+              access,
+            }
+            registeredByKey.set(workspace.workspaceId, item)
+            registered.push(item)
+          } else if (access === 'write') {
+            item.access = 'write'
+          }
+        } else {
+          pending.push({ path, access })
+        }
+      }
+      return { registered, pending }
+    }
+
+    function isAbsolute(value) {
+      if (typeof value !== 'string' || value.length === 0) return false
+      return detectPlatform(value) === 'win32'
+        ? /^([A-Za-z]:\\|\\\\)/.test(value)
+        : value.startsWith('/')
+    }
+
+    async function mapLimit(items, limit, fn, signal) {
+      const results = new Array(items.length)
+      let next = 0
+      const size = Math.min(Math.max(1, limit), items.length)
+      const workers = []
+      for (let worker = 0; worker < size; worker += 1) {
+        workers.push((async () => {
+          for (;;) {
+            if (signal && signal.aborted) return
+            const index = next
+            next += 1
+            if (index >= items.length) return
+            results[index] = await fn(items[index], index)
+          }
+        })())
+      }
+      await Promise.all(workers)
+      return results
+    }
+
+    async function discoverGitRoot(startPath, options) {
+      const {
+        picker,
+        files,
+        sessionId,
+        signal,
+        state = { degraded: false },
+        depthLimit = MAX_DEPTH,
+        excludeRoot,
+      } = options
+      let candidate = normalizeAbsolute(startPath)
+      for (let depth = 0; depth < depthLimit; depth += 1) {
+        if (state.degraded) return null
+        if (signal && signal.aborted) throw abortError()
+        let listed
+        try {
+          listed = await picker.list(candidate, signal)
+        } catch (error) {
+          if (error && error.name === 'AbortError') throw error
+          listed = { ok: false, error }
+        }
+        if (listed && listed.ok === true) {
+          const entries = listed.value && Array.isArray(listed.value.entries) ? listed.value.entries : []
+          if (entries.some((entry) => entry && entry.name === '.git')) {
+            const found = normalizeAbsolute(listed.value.path || candidate)
+            if (typeof excludeRoot === 'string' && pathKey(found) === pathKey(excludeRoot)) return null
+            return found
+          }
+        } else {
+          const code = listed && listed.error ? listed.error.code : undefined
+          if (code === 'directory-picker/unavailable') {
+            state.degraded = true
+            return null
+          }
+          if (code !== 'directory-picker/unreadable') return null
+        }
+        if (files && typeof files.stat === 'function') {
+          if (state.degraded) return null
+          if (signal && signal.aborted) throw abortError()
+          let statResult
+          try {
+            statResult = await files.stat(sessionId, joinChild(candidate, '.git'), signal)
+          } catch (error) {
+            if (error && error.name === 'AbortError') throw error
+            statResult = { ok: false }
+          }
+          if (statResult && statResult.ok === true) {
+            if (typeof excludeRoot === 'string' && pathKey(candidate) === pathKey(excludeRoot)) return null
+            return candidate
+          }
+        }
+        const parent = normalizeAbsolute(parentOf(candidate))
+        if (parent === candidate) return null
+        candidate = parent
+      }
+      return null
+    }
+
+    async function resolvePending(pending, options) {
+      const { picker, files, sessionId, signal, limit = 4, excludeRoot } = options
+      const state = { degraded: false }
+      const listCache = new Map()
+      const statCache = new Map()
+      const cachedPicker = {
+        list(candidate, requestSignal) {
+          const key = pathKey(candidate)
+          if (!listCache.has(key)) listCache.set(key, picker.list(candidate, requestSignal))
+          return listCache.get(key)
+        },
+      }
+      const cachedFiles = files && typeof files.stat === 'function'
+        ? {
+            stat(id, target, requestSignal) {
+              const key = id + '\0' + pathKey(target)
+              if (!statCache.has(key)) statCache.set(key, files.stat(id, target, requestSignal))
+              return statCache.get(key)
+            },
+          }
+        : undefined
+      const results = await mapLimit(pending, limit, async (entry) => {
+        if (state.degraded) return { path: entry.path, access: entry.access, git: null }
+        const root = await discoverGitRoot(entry.path, {
+          picker: cachedPicker,
+          files: cachedFiles,
+          sessionId,
+          signal,
+          state,
+          excludeRoot,
+        })
+        return { path: entry.path, access: entry.access, git: root }
+      }, signal)
+      const gitByKey = new Map()
+      const otherByKey = new Map()
+      if (state.degraded) {
+        for (const entry of pending) {
+          const key = pathKey(entry.path)
+          if (!otherByKey.has(key)) otherByKey.set(key, entry.path)
+        }
+        return { degraded: true, git: [], other: Array.from(otherByKey.values()) }
+      }
+      for (const result of results) {
+        if (!result) continue
+        if (typeof result.git === 'string') {
+          const key = pathKey(result.git)
+          const existing = gitByKey.get(key)
+          if (existing) {
+            if (result.access === 'write') existing.access = 'write'
+          } else {
+            gitByKey.set(key, {
+              root: normalizeAbsolute(result.git),
+              name: baseName(result.git),
+              access: result.access,
+            })
+          }
+        } else {
+          const key = pathKey(result.path)
+          if (!otherByKey.has(key)) otherByKey.set(key, result.path)
+        }
+      }
+      return { degraded: false, git: Array.from(gitByKey.values()), other: Array.from(otherByKey.values()) }
+    }
+
     const __testing = {
       normalizeAbsolute,
       parentOf,
@@ -213,6 +401,10 @@ window.__ModuleLoader__.load({
       matchWorkspace,
       abbreviatePath,
       createStore,
+      splitByWorkspace,
+      discoverGitRoot,
+      resolvePending,
+      mapLimit,
     }
 
     return {
