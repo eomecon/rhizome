@@ -1210,7 +1210,7 @@ function findNodes(node, predicate, out = []) {
 }
 
 function renderEnvironment(snapshot, overrides = {}) {
-  const calls = { fold: [], expanded: [], registered: [], suppressed: [], manage: 0 }
+  const calls = { fold: [], expanded: [], registered: [], suppressed: [], manage: 0, files: [] }
   const props = {
     useCross: (selector) => (typeof selector === 'function' ? selector(snapshot) : snapshot),
     ensure() {},
@@ -1218,6 +1218,7 @@ function renderEnvironment(snapshot, overrides = {}) {
     detach() {},
     setExpanded(value) { calls.expanded.push(value) },
     openRegister(root, name) { calls.registered.push({ root, name }) },
+    openFiles(root, name) { calls.files.push({ root, name }) },
     suppress(root) { calls.suppressed.push(root) },
     openSuppressManager() { calls.manage += 1 },
     t: tf,
@@ -1884,6 +1885,8 @@ function makeApplyContext(options = {}) {
     provideOverlay = true,
     provideConfigForms = true,
     deferConfigForms = false,
+    provideSidebar = false,
+    provideFilesRemote = false,
     suppressed = [],
     workspaces = [{ workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] }],
     view = {
@@ -1899,6 +1902,9 @@ function makeApplyContext(options = {}) {
   const registrations = []
   const locales = []
   const effects = []
+  const tabTypes = []
+  const openedTabs = []
+  const remoteContributions = []
   const form = options.configForm ?? fakeConfigForm(suppressed)
   const configFormsCalls = []
   const configFormsInjections = []
@@ -1920,6 +1926,28 @@ function makeApplyContext(options = {}) {
         return form
       },
     }
+  }
+  if (provideFilesRemote) {
+    remotes['remote.crossProjectFiles'] = {
+      list: options.filesList ?? (async (sessionId, root, dir) => ({
+        ok: true, value: { path: dir, entries: [], truncated: false },
+      })),
+    }
+  }
+  const sidebarRightTabs = {
+    register(definition) {
+      tabTypes.push(definition)
+      return () => {
+        const index = tabTypes.indexOf(definition)
+        if (index >= 0) tabTypes.splice(index, 1)
+      }
+    },
+  }
+  const sidebarRight = {
+    openTab(kind, tabOptions) {
+      openedTabs.push({ kind, options: tabOptions })
+      return true
+    },
   }
   let overlayAvailable = false
   let overlayInject = null
@@ -1963,12 +1991,28 @@ function makeApplyContext(options = {}) {
     },
     sessions: { list: sessionsList, async refreshProjections() {} },
     workspaces: { list: workspacesList },
-    remote: { $host: { home: '/home/u' } },
+    remote: {
+      $host: { home: '/home/u' },
+      ...(provideFilesRemote
+        ? {
+          async $mount(contribution) {
+            remoteContributions.push(contribution)
+            return async () => {}
+          },
+        }
+        : {}),
+    },
     get(name) { return remotes[name] },
     inject(services, callback) {
-      if (!Array.isArray(services) || !services.includes('configForms')) return () => {}
-      configFormsInjections.push(callback)
-      if (provideConfigForms && !deferConfigForms) invokeConfigForms()
+      if (Array.isArray(services) && services.includes('configForms')) {
+        configFormsInjections.push(callback)
+        if (provideConfigForms && !deferConfigForms) invokeConfigForms()
+        return () => {}
+      }
+      if (provideSidebar && Array.isArray(services)
+        && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
+        callback({ ...ctx, sidebarRight, sidebarRightTabs })
+      }
       return () => {}
     },
     on() { return () => {} },
@@ -1983,6 +2027,7 @@ function makeApplyContext(options = {}) {
   }
   return {
     ctx, registrations, locales, effects, sessionsList, workspacesList, remotes, form, configFormsCalls,
+    tabTypes, openedTabs, remoteContributions,
     enableConfigForms: invokeConfigForms,
     fireOverlayDispose() {
       const dispose = overlayDisposer
@@ -2296,6 +2341,347 @@ test('apply hides suppression controls when configForms is unavailable', async (
   assert.equal(await face.suppress('/b/repo'), false)
   for (const effect of fixture.effects) {
     if (effect.cleanup) effect.cleanup()
+  }
+})
+
+test('EnvironmentRow opens project files from workspace and git rows', () => {
+  const snapshot = {
+    phase: 'ready',
+    registered: [{ workspaceId: 'w', title: 'Lib', root: '/home/u/lib', access: 'read' }],
+    git: [{ root: '/b/repo', name: 'repo', access: 'write' }],
+    other: [],
+    truncated: false,
+    remoteSkipped: false,
+    canRegister: true,
+    expanded: false,
+    home: '/home/u',
+  }
+  const { element, calls } = renderEnvironment(snapshot)
+  const buttons = findNodes(
+    element,
+    (node) => node.type === 'button' && textOf(node) === 'action.viewFiles',
+  )
+  assert.equal(buttons.length, 2)
+  buttons[0].props.onClick()
+  buttons[1].props.onClick()
+  assert.deepEqual(calls.files, [
+    { root: '/home/u/lib', name: 'Lib' },
+    { root: '/b/repo', name: 'repo' },
+  ])
+})
+
+test('sessionFileAddress encodes absolute session-scoped file paths', () => {
+  assert.equal(
+    T.sessionFileAddress('s1', '/b/repo/a b.txt'),
+    'dsh-resource://file/session/s1//b/repo/a%20b.txt',
+  )
+  assert.equal(
+    T.sessionFileAddress('s 1', 'C:\\repo\\a#b.txt'),
+    'dsh-resource://file/session/s%201/C:/repo/a%23b.txt',
+  )
+})
+
+test('project files manager loads roots, expands directories, refreshes, and reports failures', async () => {
+  const tree = {
+    '/b/repo': [{ name: 'src', type: 'directory' }, { name: 'a.txt', type: 'file' }],
+    '/b/repo/src': [{ name: 'b.js', type: 'file' }],
+  }
+  const calls = []
+  const list = async (sessionId, root, dir) => {
+    calls.push({ sessionId, root, dir })
+    if (dir === '/bad') return { ok: false, error: { code: 'x', message: 'boom' } }
+    return { ok: true, value: { path: dir, entries: tree[dir] ?? [], truncated: false } }
+  }
+  const manager = T.createProjectFilesManager({ list, t: tf })
+  try {
+    manager.open('s1', 't1', '/b/repo', 'repo')
+    await waitFor(() => {
+      const tab = manager.getTab('s1', 't1')
+      return tab.root === '/b/repo' && tab.directories['/b/repo'] !== undefined
+        && tab.directories['/b/repo'].loading !== true
+    })
+    let tab = manager.getTab('s1', 't1')
+    assert.equal(tab.title, 'repo')
+    assert.deepEqual(tab.entries.map((entry) => [entry.path, entry.name, entry.kind]), [
+      ['/b/repo/src', 'src', 'directory'],
+      ['/b/repo/a.txt', 'a.txt', 'file'],
+    ])
+
+    manager.toggleDirectory('s1', 't1', '/b/repo/src', true)
+    await waitFor(() => {
+      const current = manager.getTab('s1', 't1')
+      return current.entries.some((entry) => entry.path === '/b/repo/src/b.js')
+        && current.directories['/b/repo/src'] !== undefined
+        && current.directories['/b/repo/src'].loading !== true
+    })
+    assert.ok(manager.getTab('s1', 't1').expanded.includes('/b/repo/src'))
+
+    const beforeRefresh = calls.length
+    manager.refresh('s1', 't1')
+    await waitFor(() => {
+      const current = manager.getTab('s1', 't1')
+      return calls.length > beforeRefresh
+        && current.directories['/b/repo'] !== undefined
+        && current.directories['/b/repo'].loading !== true
+        && current.directories['/b/repo/src'] !== undefined
+        && current.directories['/b/repo/src'].loading !== true
+        && current.entries.some((entry) => entry.path === '/b/repo/src/b.js')
+    })
+    assert.deepEqual(
+      calls.slice(beforeRefresh).map((call) => call.dir).sort(),
+      ['/b/repo', '/b/repo/src'],
+    )
+
+    manager.toggleDirectory('s1', 't1', '/b/repo/src', false)
+    assert.equal(manager.getTab('s1', 't1').expanded.includes('/b/repo/src'), false)
+
+    manager.open('s1', 't2', '/bad', 'bad')
+    await waitFor(() => manager.getTab('s1', 't2').directories['/bad']?.failure === 'boom')
+    assert.equal(manager.getTab('s1', 't2').error, 'boom')
+    assert.equal(manager.getTab('s1', 't2').entries.length, 0)
+  } finally {
+    manager.dispose()
+  }
+})
+
+test('project files manager discards stale roots and aborts in-flight listings on dispose', async () => {
+  let resolveA
+  let signalA
+  const list = (sessionId, root, dir, signal) => {
+    if (dir === '/a') {
+      signalA = signal
+      return new Promise((resolve) => { resolveA = resolve })
+    }
+    return Promise.resolve({
+      ok: true, value: { path: dir, entries: [{ name: 'b.txt', type: 'file' }], truncated: false },
+    })
+  }
+  const manager = T.createProjectFilesManager({ list, t: tf })
+  manager.open('s1', 't1', '/a', 'a')
+  manager.open('s1', 't1', '/b', 'b')
+  assert.equal(signalA.aborted, true)
+  await waitFor(() => manager.getTab('s1', 't1').root === '/b'
+    && manager.getTab('s1', 't1').entries.some((entry) => entry.path === '/b/b.txt'))
+  resolveA({ ok: true, value: { path: '/a', entries: [{ name: 'a.txt', type: 'file' }], truncated: false } })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(manager.getTab('s1', 't1').entries.some((entry) => entry.path === '/a/a.txt'), false)
+  manager.dispose()
+
+  let pendingSignal
+  const pending = T.createProjectFilesManager({
+    list: (sessionId, root, dir, signal) => {
+      pendingSignal = signal
+      return new Promise(() => {})
+    },
+    t: tf,
+  })
+  pending.open('s1', 't2', '/p', 'p')
+  assert.equal(pendingSignal.aborted, false)
+  pending.dispose()
+  assert.equal(pendingSignal.aborted, true)
+})
+
+test('ProjectFilesBody renders the project selector and file tree actions', () => {
+  const snapshot = {
+    registered: [{ workspaceId: 'w', title: 'Lib', root: '/b/lib', access: 'read' }],
+    git: [{ root: '/b/repo', name: 'repo', access: 'read' }],
+    home: '/home/u',
+  }
+  const tabKey = 's1\0tab1'
+  const filesState = {
+    tabs: {
+      [tabKey]: {
+        root: '/b/repo',
+        title: 'repo',
+        entries: [
+          { path: '/b/repo/src', name: 'src', kind: 'directory' },
+          { path: '/b/repo/a.txt', name: 'a.txt', kind: 'file' },
+        ],
+        expanded: [],
+        directories: { '/b/repo': {} },
+        error: null,
+        generation: 1,
+      },
+    },
+  }
+  const calls = { open: [], toggle: [], refresh: [], openResource: [] }
+  const tab = {
+    id: 'tab1',
+    navigation: { params: { root: '/b/repo', name: 'repo' }, revision: 1 },
+    actions: {
+      openResource(address, options) {
+        calls.openResource.push({ address, options })
+      },
+    },
+  }
+  const props = {
+    useTabInfo: () => ({ tab, panel: { id: 'pane1', isFloating: false } }),
+    useProjects: (selector) => selector(snapshot),
+    useFiles: (selector) => selector(filesState),
+    useFilesTransport: (selector) => selector({ status: 'ready' }),
+    tabKey: (tabId) => 's1\0' + tabId,
+    sessionId: 's1',
+    open: (...args) => calls.open.push(args),
+    toggleDirectory: (...args) => calls.toggle.push(args),
+    refresh: (tabId) => calls.refresh.push(tabId),
+    t: tf,
+    renderFactorySlot(name, input) {
+      calls.tree = { name, input }
+      return null
+    },
+  }
+  const element = T.ProjectFilesBody(props)
+  const selects = findNodes(element, (node) => node.type === 'select')
+  assert.equal(selects.length, 1)
+  assert.equal(selects[0].props.value, '/b/repo')
+  const options = findNodes(selects[0], (node) => node.type === 'option')
+  assert.ok(options.some((option) => option.props.value === '/b/lib'))
+  assert.ok(options.some((option) => option.props.value === '/b/repo'))
+  selects[0].props.onChange({ target: { value: '/b/lib' } })
+  assert.deepEqual(calls.open, [['tab1', '/b/lib', 'Lib', 1]])
+
+  const refreshButton = findNodes(
+    element,
+    (node) => node.type === 'button' && textOf(node) === 'files.refresh',
+  )[0]
+  assert.ok(refreshButton)
+  refreshButton.props.onClick()
+  assert.deepEqual(calls.refresh, ['tab1'])
+
+  assert.equal(calls.tree.name, 'sidebar.files.tree')
+  assert.equal(calls.tree.input.root, '/b/repo')
+  assert.deepEqual(calls.tree.input.entries.map((entry) => entry.path), [
+    '/b/repo/src',
+    '/b/repo/a.txt',
+  ])
+  calls.tree.input.onToggle({ path: '/b/repo/src', name: 'src' }, true)
+  assert.deepEqual(calls.toggle, [['tab1', '/b/repo/src', true]])
+  calls.tree.input.onOpen({ path: '/b/repo/a.txt', name: 'a.txt' })
+  assert.deepEqual(calls.openResource, [{
+    address: 'dsh-resource://file/session/s1//b/repo/a.txt',
+    options: { paneId: 'pane1' },
+  }])
+})
+
+test('FilesProjectSwitcher lists Environment projects and opens the project files tab', () => {
+  const snapshot = {
+    registered: [{ workspaceId: 'w', title: 'Lib', root: '/b/lib', access: 'read' }],
+    git: [{ root: '/b/repo', name: 'repo', access: 'read' }],
+    home: '/home/u',
+  }
+  const calls = []
+  const element = T.FilesProjectSwitcher({
+    absolutePath: '/b/repo',
+    useProjects: (selector) => selector(snapshot),
+    openProjectFiles: (root, name) => calls.push({ root, name }),
+    t: tf,
+  })
+  const select = findNodes(element, (node) => node.type === 'select')[0]
+  assert.ok(select)
+  const options = findNodes(select, (node) => node.type === 'option')
+  assert.equal(options.length, 3)
+  select.props.onChange({ target: { value: '/b/repo' } })
+  assert.deepEqual(calls, [{ root: '/b/repo', name: 'repo' }])
+
+  const empty = T.FilesProjectSwitcher({
+    absolutePath: '/b/repo',
+    useProjects: (selector) => selector({ registered: [], git: [], home: '/home/u' }),
+    openProjectFiles() {},
+    t: tf,
+  })
+  assert.equal(empty, null)
+})
+
+test('apply wires the project files remote, tab type, switcher slot, and Environment action', async () => {
+  const fixture = makeApplyContext({
+    provideSidebar: true,
+    provideFilesRemote: true,
+    filesList: async (sessionId, root, dir) => ({
+      ok: true,
+      value: {
+        path: dir,
+        entries: dir === '/b/repo' ? [{ name: 'a.txt', type: 'file' }] : [],
+        truncated: false,
+      },
+    }),
+    workspaces: [
+      { workspaceId: 'w1', title: 'Proj', path: '/a/proj', sessionIds: ['s1'] },
+      { workspaceId: 'w2', title: 'Lib', path: '/b/lib', sessionIds: [] },
+    ],
+    view: {
+      root: '/a/proj',
+      accesses: [
+        { path: '/b/lib/x', access: 'read' },
+        { path: '/b/repo/a.txt', access: 'read' },
+      ],
+      truncated: false,
+      remoteSkipped: false,
+    },
+    picker: {
+      async list(candidate) {
+        if (candidate === '/b/repo/a.txt') {
+          return { ok: false, error: { code: 'directory-picker/unreadable' } }
+        }
+        if (candidate === '/b/repo') {
+          return { ok: true, value: { path: candidate, entries: [{ name: '.git' }] } }
+        }
+        return { ok: true, value: { path: candidate, entries: [] } }
+      },
+    },
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    assert.equal(fixture.tabTypes.length, 1)
+    assert.equal(fixture.tabTypes[0].kind, T.FILES_KIND)
+    assert.equal(fixture.tabTypes[0].id, T.FILES_TAB_ID)
+    assert.equal(fixture.remoteContributions.length, 1)
+    assert.ok(fixture.remoteContributions[0].descriptors.some((descriptor) =>
+      descriptor.namespace === 'crossProjectFiles' && descriptor.method === 'list'))
+    const bodyReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'sidebar.right.pane.tab' && entry.definition.key === T.FILES_TAB_ID)
+    const actionReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'sidebar.right.tab.files.actions')
+    assert.ok(bodyReg)
+    assert.ok(actionReg)
+    const bodyFace = bodyReg.definition.inject('s1')
+    for (const name of ['useProjects', 'useFiles', 'useFilesTransport', 'tabKey', 'open', 'toggleDirectory', 'refresh']) {
+      assert.equal(typeof bodyFace[name], 'function', `missing body face.${name}`)
+    }
+    const actionFace = actionReg.definition.inject('s1')
+    assert.equal(typeof actionFace.openProjectFiles, 'function')
+    assert.equal(typeof actionFace.useProjects, 'function')
+
+    const rowReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'conversation.session.panel.environment.row')
+    const row = rowReg.definition.inject('s1')
+    assert.equal(row.openFiles('/b/repo', 'repo'), true)
+    assert.deepEqual(fixture.openedTabs, [{
+      kind: T.FILES_KIND,
+      options: { params: { root: '/b/repo', name: 'repo' } },
+    }])
+    actionFace.openProjectFiles('/b/lib', 'Lib')
+    assert.deepEqual(fixture.openedTabs[1], {
+      kind: T.FILES_KIND,
+      options: { params: { root: '/b/lib', name: 'Lib' } },
+    })
+
+    await waitFor(() => bodyFace.useFilesTransport((value) => value).status === 'ready')
+    bodyFace.open('tab1', '/b/repo', 'repo')
+    await waitFor(() => {
+      const state = bodyFace.useFiles((value) => value)
+      const tab = state.tabs[bodyFace.tabKey('tab1')]
+      return tab !== undefined && tab.root === '/b/repo'
+        && tab.directories['/b/repo'] !== undefined
+        && tab.directories['/b/repo'].loading !== true
+    })
+    assert.deepEqual(
+      bodyFace.useFiles((value) => value).tabs[bodyFace.tabKey('tab1')].entries.map((entry) => entry.path),
+      ['/b/repo/a.txt'],
+    )
+  } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
   }
 })
 

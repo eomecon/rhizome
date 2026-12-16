@@ -27,6 +27,8 @@ test('package manifest declares the bundle, client entry, and schema dependencie
     '@deepseek-ai/dsh-client-ui-layout',
     '@deepseek-ai/dsh-client-ui-session-panel',
     '@deepseek-ai/dsh-client-ui-settings',
+    '@deepseek-ai/dsh-client-ui-sidebar-files',
+    '@deepseek-ai/dsh-client-ui-sidebar-right',
   ]) {
     assert.ok(pkg.dsh.client.inject.includes(name), `missing client inject ${name}`)
   }

@@ -5,6 +5,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const NS = 'crossProjectAccess'
     const SETTINGS_NAMESPACE = 'cross-project-access'
+    const FILES_KIND = 'cross-project-files'
+    const FILES_TAB_ID = '@eomecon/dsh-cross-project-access/files'
     const STORAGE_KEY = 'dsh.crossProjectAccess.prompted.v1'
     const MAX_PROMPTS = 200
     const MAX_SUPPRESSED = 200
@@ -16,6 +18,7 @@ window.__ModuleLoader__.load({
       'attempt.tip': '按工具调用参数统计的尝试访问',
       'git.unregistered': '未注册',
       'action.register': '注册为工作区',
+      'action.viewFiles': '查看文件',
       'action.suppress': '屏蔽',
       'action.manage': '管理',
       'action.unsuppress': '取消屏蔽',
@@ -38,6 +41,15 @@ window.__ModuleLoader__.load({
       'error.invalidPath': '该目录不能作为工作区。',
       'error.unavailable': '当前无法注册工作区。',
       'error.suppressFailed': '无法保存屏蔽设置。',
+      'files.title': '项目文件',
+      'files.project': '项目',
+      'files.refresh': '刷新',
+      'files.loading': '正在加载…',
+      'files.choose': '选择一个项目查看文件',
+      'files.unavailable': '当前无法浏览项目文件。',
+      'files.noProjects': '没有可查看的项目',
+      'files.switchProject': '切换项目…',
+      'files.loadFailed': '无法加载目录。',
     }
 
     const en = {
@@ -46,6 +58,7 @@ window.__ModuleLoader__.load({
       'attempt.tip': 'Attempted access from tool call arguments',
       'git.unregistered': 'Unregistered',
       'action.register': 'Register as workspace',
+      'action.viewFiles': 'View files',
       'action.suppress': 'Hide',
       'action.manage': 'Manage',
       'action.unsuppress': 'Show again',
@@ -68,6 +81,15 @@ window.__ModuleLoader__.load({
       'error.invalidPath': 'This directory cannot be used as a workspace.',
       'error.unavailable': 'Workspace registration is currently unavailable.',
       'error.suppressFailed': 'Could not save hidden project settings.',
+      'files.title': 'Project files',
+      'files.project': 'Project',
+      'files.refresh': 'Refresh',
+      'files.loading': 'Loading…',
+      'files.choose': 'Choose a project to view its files',
+      'files.unavailable': 'Project files are currently unavailable.',
+      'files.noProjects': 'No projects available',
+      'files.switchProject': 'Switch project…',
+      'files.loadFailed': 'Unable to list this directory.',
     }
 
     const CSS = `
@@ -127,6 +149,67 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary);
   font-family: var(--ds-font-family-code);
   font-size: 12px;
+}
+.dsh-cpa-files-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.dsh-cpa-files-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  flex: none;
+}
+.dsh-cpa-files-label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dsh-cpa-files-select,
+.dsh-cpa-files-switch {
+  min-width: 0;
+  max-width: 240px;
+  padding: 2px 6px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+}
+.dsh-cpa-files-refresh {
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  padding: 0 2px;
+  margin-left: auto;
+}
+.dsh-cpa-files-refresh:hover:not(:disabled) { text-decoration: underline; }
+.dsh-cpa-files-refresh:disabled { cursor: not-allowed; opacity: 0.4; }
+.dsh-cpa-files-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 6px 8px;
+}
+.dsh-cpa-files-status {
+  margin: 0;
+  padding: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+.dsh-cpa-files-root {
+  padding: 0 4px 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .dsh-cpa-root {
   pointer-events: auto;
@@ -772,6 +855,291 @@ window.__ModuleLoader__.load({
         setOverlayAvailable,
         openManage,
         closeManage,
+        dispose,
+      }
+    }
+
+    function treePath(value) {
+      if (typeof value !== 'string') return ''
+      let normalized = value.replace(/\\/g, '/')
+      if (normalized.length > 1) normalized = normalized.replace(/\/+$/, '')
+      return normalized
+    }
+
+    function childTreePath(root, name) {
+      return root.endsWith('/') ? root + name : root + '/' + name
+    }
+
+    function sessionFileAddress(sessionId, value) {
+      const normalized = String(value).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
+      const encode = (segment) => encodeURIComponent(segment).replace(/%3A/gi, ':')
+      return 'dsh-resource://file/session/' + encode(sessionId) + '/'
+        + normalized.split('/').map(encode).join('/')
+    }
+
+    function projectFilesFromSnapshot(snapshot) {
+      const projects = []
+      const seen = new Set()
+      if (!snapshot || typeof snapshot !== 'object') return projects
+      const add = (value, fallbackName) => {
+        if (!value || typeof value.root !== 'string') return
+        const root = treePath(value.root)
+        if (root === '' || seen.has(root)) return
+        seen.add(root)
+        const name = typeof value.name === 'string' && value.name !== ''
+          ? value.name
+          : (typeof value.title === 'string' && value.title !== ''
+            ? value.title
+            : (fallbackName || baseName(root)))
+        projects.push({ root, name })
+      }
+      for (const item of snapshot.registered || []) add(item, item && item.title)
+      for (const item of snapshot.git || []) add(item, item && item.name)
+      return projects
+    }
+
+    function projectFilesTabKey(sessionId, tabId) {
+      return String(sessionId) + '\0' + String(tabId)
+    }
+
+    function remoteSchemaStub() {
+      const schema = {
+        parse(value) { return value },
+        optional() { return schema },
+        nonoptional() { return schema },
+      }
+      return schema
+    }
+
+    function remoteJsonCodec(typeSymbol) {
+      return {
+        mode: 'strict',
+        typeSymbol,
+        create: remoteSchemaStub,
+        jsonSchema: {},
+      }
+    }
+
+    function remoteParameter(name) {
+      return {
+        name,
+        wire: name,
+        source: 'json',
+        codec: remoteJsonCodec('@eomecon/dsh-cross-project-access#crossProjectFiles/list:' + name),
+        strictCodec: remoteJsonCodec('@eomecon/dsh-cross-project-access#crossProjectFiles/list:' + name),
+      }
+    }
+
+    const FILES_REMOTE_CONTRIBUTION = {
+      package: '@eomecon/dsh-cross-project-access',
+      descriptors: [{
+        id: '@eomecon/dsh-cross-project-access#crossProjectFiles/list',
+        namespace: 'crossProjectFiles',
+        method: 'list',
+        service: 'crossProjectFiles',
+        invocation: { kind: 'direct' },
+        parameters: [
+          remoteParameter('sessionId'),
+          remoteParameter('root'),
+          remoteParameter('dir'),
+        ],
+        cancellation: { parameter: 'signal' },
+        result: remoteJsonCodec('@eomecon/dsh-cross-project-access#crossProjectFiles/list:result'),
+      }],
+    }
+
+    function createProjectFilesManager(options = {}) {
+      const { list, t } = options
+      const store = createStore({ tabs: {} })
+      const controllers = new Map()
+      let disposed = false
+
+      function defaultTab() {
+        return {
+          root: null,
+          title: '',
+          entries: [],
+          directories: {},
+          expanded: [],
+          entriesByDir: {},
+          generation: 0,
+          navigationRevision: null,
+          error: null,
+        }
+      }
+
+      function getTab(sessionId, tabId) {
+        const state = store.get()
+        return state.tabs[projectFilesTabKey(sessionId, tabId)] ?? defaultTab()
+      }
+
+      function mutate(sessionId, tabId, updater) {
+        if (disposed) return
+        const state = store.get()
+        const key = projectFilesTabKey(sessionId, tabId)
+        const current = state.tabs[key] ?? defaultTab()
+        const next = updater(current)
+        if (next === current) return
+        store.set({ ...state, tabs: { ...state.tabs, [key]: next } })
+      }
+
+      function abortTab(sessionId, tabId) {
+        const key = projectFilesTabKey(sessionId, tabId)
+        const controller = controllers.get(key)
+        if (controller === undefined) return
+        controller.abort()
+        controllers.delete(key)
+      }
+
+      function errorText(error) {
+        if (error && typeof error.message === 'string' && error.message.trim() !== '') return error.message
+        return typeof t === 'function' ? t('files.loadFailed') : 'Unable to list this directory.'
+      }
+
+      function mapEntries(dirPath, value) {
+        const entries = []
+        if (!value || !Array.isArray(value.entries)) return entries
+        for (const item of value.entries) {
+          if (!item || typeof item.name !== 'string' || item.name === '' || item.name.includes('/')) continue
+          const kind = item.type === 'directory' ? 'directory' : item.type === 'file' ? 'file' : 'other'
+          entries.push({ path: childTreePath(dirPath, item.name), name: item.name, kind })
+        }
+        return entries
+      }
+
+      async function loadDirectory(sessionId, tabId, dirPath, generation, signal, isRoot) {
+        if (disposed) return
+        mutate(sessionId, tabId, (current) => {
+          if (current.generation !== generation) return current
+          return { ...current, directories: { ...current.directories, [dirPath]: { loading: true } } }
+        })
+        const root = getTab(sessionId, tabId).root
+        if (root === null || typeof list !== 'function') return
+        let result
+        try {
+          result = await list(sessionId, root, dirPath, signal)
+        } catch (error) {
+          result = { ok: false, error }
+        }
+        if (disposed || (signal && signal.aborted)) return
+        mutate(sessionId, tabId, (current) => {
+          if (current.generation !== generation || current.root !== root) return current
+          if (result && result.ok === true && result.value && Array.isArray(result.value.entries)) {
+            const entriesByDir = { ...current.entriesByDir, [dirPath]: mapEntries(dirPath, result.value) }
+            const directories = {
+              ...current.directories,
+              [dirPath]: result.value.truncated === true ? { truncated: true } : {},
+            }
+            return {
+              ...current,
+              entriesByDir,
+              entries: Object.values(entriesByDir).flat(),
+              directories,
+              error: isRoot ? null : current.error,
+            }
+          }
+          const failure = errorText(result && result.error)
+          return {
+            ...current,
+            directories: { ...current.directories, [dirPath]: { failure } },
+            error: isRoot ? failure : current.error,
+          }
+        })
+      }
+
+      function open(sessionId, tabId, rootValue, title, navigationRevision) {
+        if (disposed || typeof rootValue !== 'string' || rootValue.trim() === '') return
+        const root = treePath(rootValue)
+        const key = projectFilesTabKey(sessionId, tabId)
+        abortTab(sessionId, tabId)
+        const controller = new AbortController()
+        controllers.set(key, controller)
+        const generation = (getTab(sessionId, tabId).generation || 0) + 1
+        mutate(sessionId, tabId, (current) => ({
+          ...defaultTab(),
+          root,
+          title: typeof title === 'string' && title !== '' ? title : baseName(root),
+          directories: { [root]: { loading: true } },
+          generation,
+          navigationRevision: typeof navigationRevision === 'number' ? navigationRevision : null,
+        }))
+        return loadDirectory(sessionId, tabId, root, generation, controller.signal, true)
+      }
+
+      function toggleDirectory(sessionId, tabId, dirValue, expanded) {
+        if (disposed || typeof dirValue !== 'string' || dirValue === '') return
+        const path = treePath(dirValue)
+        const tab = getTab(sessionId, tabId)
+        if (tab.root === null) return
+        const root = tab.root
+        let needsLoad = false
+        mutate(sessionId, tabId, (current) => {
+          if (current.root !== root) return current
+          const isExpanded = current.expanded.includes(path)
+          if (expanded !== true) {
+            if (!isExpanded) return current
+            return { ...current, expanded: current.expanded.filter((item) => item !== path) }
+          }
+          const directory = current.directories[path]
+          needsLoad = directory === undefined || directory.failure !== undefined
+          const directories = needsLoad
+            ? { ...current.directories, [path]: { loading: true } }
+            : current.directories
+          return {
+            ...current,
+            expanded: isExpanded ? current.expanded : current.expanded.concat(path),
+            directories,
+          }
+        })
+        if (needsLoad) {
+          const controller = controllers.get(projectFilesTabKey(sessionId, tabId))
+          void loadDirectory(sessionId, tabId, path, tab.generation, controller ? controller.signal : undefined, false)
+        }
+      }
+
+      function refresh(sessionId, tabId) {
+        const tab = getTab(sessionId, tabId)
+        if (disposed || tab.root === null) return Promise.resolve()
+        const root = tab.root
+        const expanded = tab.expanded.slice()
+        const title = tab.title
+        const navigationRevision = tab.navigationRevision
+        const key = projectFilesTabKey(sessionId, tabId)
+        abortTab(sessionId, tabId)
+        const controller = new AbortController()
+        controllers.set(key, controller)
+        const generation = (tab.generation || 0) + 1
+        const directories = { [root]: { loading: true } }
+        for (const dir of expanded) directories[dir] = { loading: true }
+        mutate(sessionId, tabId, () => ({
+          ...defaultTab(),
+          root,
+          title,
+          expanded,
+          directories,
+          generation,
+          navigationRevision,
+        }))
+        return Promise.all([
+          loadDirectory(sessionId, tabId, root, generation, controller.signal, true),
+          ...expanded.map((dir) => loadDirectory(sessionId, tabId, dir, generation, controller.signal, false)),
+        ])
+      }
+
+      function dispose() {
+        if (disposed) return
+        disposed = true
+        for (const controller of controllers.values()) controller.abort()
+        controllers.clear()
+        store.set({ tabs: {} })
+      }
+
+      return {
+        store,
+        open,
+        toggleDirectory,
+        refresh,
+        getTab,
         dispose,
       }
     }
@@ -1517,13 +1885,21 @@ window.__ModuleLoader__.load({
     }
 
     function renderRow(row, options) {
-      const { t, canRegister, openRegister, suppress, suppressDisabled } = options
+      const { t, canRegister, openRegister, openFiles, suppress, suppressDisabled } = options
       const tipLines = [t('attempt.tip')]
       if (typeof row.rawPath === 'string') tipLines.push(row.rawPath)
       const title = tipLines.join('\n')
       const trailing = []
       trailing.push(h('span', { key: 'access', className: 'dsh-cpa-access' },
         row.access === 'write' ? t('access.write') : t('access.read')))
+      if (typeof openFiles === 'function') {
+        trailing.push(h('button', {
+          key: 'files',
+          type: 'button',
+          className: 'dsh-cpa-action',
+          onClick: () => openFiles(row.rawPath, row.title),
+        }, t('action.viewFiles')))
+      }
       if (typeof suppress === 'function') {
         trailing.push(h('button', {
           key: 'suppress',
@@ -1565,6 +1941,7 @@ window.__ModuleLoader__.load({
         openRegister,
         t,
         renderFactorySlot,
+        openFiles,
         useSuppression,
         suppress: suppressProject,
         openSuppressManager,
@@ -1600,6 +1977,7 @@ window.__ModuleLoader__.load({
           t,
           canRegister: snapshot.canRegister,
           openRegister,
+          openFiles,
           suppress: canSuppress ? suppressProject : undefined,
           suppressDisabled: suppression !== null && suppression.busy === true,
         }))
@@ -1832,6 +2210,152 @@ window.__ModuleLoader__.load({
               }, t('dialog.close'))))))
     }
 
+    function ProjectFilesBody(props) {
+      const {
+        useTabInfo,
+        useProjects,
+        useFiles,
+        useFilesTransport,
+        tabKey,
+        sessionId,
+        open,
+        toggleDirectory,
+        refresh,
+        t,
+        renderFactorySlot,
+      } = props
+      const info = typeof useTabInfo === 'function'
+        ? useTabInfo()
+        : { tab: { id: 'tab', navigation: { params: {}, revision: 0 }, actions: {} }, panel: { id: null, isFloating: false } }
+      const tab = info && info.tab ? info.tab : { id: 'tab', navigation: { params: {}, revision: 0 }, actions: {} }
+      const panel = info && info.panel ? info.panel : { id: null, isFloating: false }
+      const snapshot = typeof useProjects === 'function' ? useProjects((value) => value) : {}
+      const transport = typeof useFilesTransport === 'function'
+        ? useFilesTransport((value) => value)
+        : { status: 'unavailable' }
+      const transportStatus = transport && typeof transport.status === 'string' ? transport.status : 'unavailable'
+      const filesState = typeof useFiles === 'function' ? useFiles((value) => value) : { tabs: {} }
+      const key = typeof tabKey === 'function' ? tabKey(tab.id) : null
+      const tabState = key !== null && filesState && filesState.tabs ? filesState.tabs[key] : undefined
+      const params = tab.navigation && tab.navigation.params ? tab.navigation.params : {}
+      const requestedRoot = typeof params.root === 'string' ? params.root : ''
+      const requestedName = typeof params.name === 'string' ? params.name : ''
+      const revision = tab.navigation && typeof tab.navigation.revision === 'number' ? tab.navigation.revision : 0
+      React.useEffect(() => {
+        if (requestedRoot === '' || typeof open !== 'function' || transportStatus !== 'ready') return
+        if (tabState && tabState.root !== null && tabState.navigationRevision === revision) return
+        open(tab.id, requestedRoot, requestedName, revision)
+      }, [tab.id, requestedRoot, requestedName, revision, transportStatus])
+      const projects = projectFilesFromSnapshot(snapshot)
+      const root = tabState && typeof tabState.root === 'string' && tabState.root !== ''
+        ? tabState.root
+        : (requestedRoot !== '' ? treePath(requestedRoot) : '')
+      const optionProjects = projects.slice()
+      if (root !== '' && !optionProjects.some((project) => project.root === root)) {
+        optionProjects.unshift({
+          root,
+          name: requestedName !== '' ? requestedName : baseName(root),
+        })
+      }
+      const options = []
+      if (root === '') {
+        options.push(h('option', { key: 'none', value: '' },
+          optionProjects.length === 0 ? t('files.noProjects') : t('files.choose')))
+      }
+      for (const project of optionProjects) {
+        options.push(h('option', { key: project.root, value: project.root },
+          project.name + ' — ' + abbreviatePath(project.root, snapshot.home)))
+      }
+      return h(React.Fragment, null,
+        h('style', { key: 'style' }, CSS),
+        h('div', { key: 'page', className: 'dsh-cpa-files-page' },
+          h('div', { key: 'header', className: 'dsh-cpa-files-header' },
+            h('span', { key: 'label', className: 'dsh-cpa-files-label' }, t('files.project')),
+            h('select', {
+              key: 'select',
+              className: 'dsh-cpa-files-select',
+              value: root,
+              disabled: optionProjects.length === 0 || transportStatus !== 'ready',
+              'aria-label': t('files.project'),
+              onChange: (event) => {
+                const value = event && event.target ? event.target.value : ''
+                const project = optionProjects.find((item) => item.root === value)
+                if (project && typeof open === 'function') open(tab.id, project.root, project.name, revision)
+              },
+            }, ...options),
+            h('button', {
+              key: 'refresh',
+              type: 'button',
+              className: 'dsh-cpa-files-refresh',
+              disabled: transportStatus !== 'ready' || root === '',
+              onClick: () => {
+                if (typeof refresh === 'function') refresh(tab.id)
+              },
+            }, t('files.refresh'))),
+          h('div', { key: 'body', className: 'dsh-cpa-files-body' },
+            transportStatus === 'loading'
+              ? h('p', { className: 'dsh-cpa-files-status' }, t('files.loading'))
+              : transportStatus !== 'ready'
+                ? h('p', { className: 'dsh-cpa-files-status' }, t('files.unavailable'))
+                : root === ''
+                  ? h('p', { className: 'dsh-cpa-files-status' }, t('files.choose'))
+                  : h(React.Fragment, null,
+                    h('div', { className: 'dsh-cpa-files-root' }, root),
+                    typeof renderFactorySlot === 'function'
+                      ? renderFactorySlot('sidebar.files.tree', {
+                        root,
+                        entries: (tabState && Array.isArray(tabState.entries) ? tabState.entries : []).map((entry) => ({
+                          path: entry.path,
+                          name: entry.name,
+                          meta: {
+                            kind: entry.kind,
+                            hidden: entry.name.startsWith('.') ? true : undefined,
+                          },
+                        })),
+                        expanded: tabState && Array.isArray(tabState.expanded) ? tabState.expanded : [],
+                        directories: tabState && tabState.directories
+                          ? tabState.directories
+                          : { [root]: { loading: true } },
+                        onToggle: (entry, expanded) => {
+                          if (typeof toggleDirectory === 'function') {
+                            toggleDirectory(tab.id, entry.path, expanded)
+                          }
+                        },
+                        onOpen: (entry) => {
+                          if (!tab || !tab.actions || typeof tab.actions.openResource !== 'function') return
+                          const address = sessionFileAddress(sessionId, entry.path)
+                          if (panel && panel.isFloating) tab.actions.openResource(address)
+                          else tab.actions.openResource(address, { paneId: panel ? panel.id : undefined })
+                        },
+                      })
+                      : null))))
+    }
+
+    function FilesProjectSwitcher(props) {
+      const { useProjects, openProjectFiles, t } = props
+      const snapshot = typeof useProjects === 'function' ? useProjects((value) => value) : {}
+      const projects = projectFilesFromSnapshot(snapshot)
+      if (projects.length === 0) return null
+      return h(React.Fragment, null,
+        h('style', { key: 'style' }, CSS),
+        h('select', {
+          key: 'select',
+          className: 'dsh-cpa-files-switch',
+          value: '',
+          'aria-label': t('files.project'),
+          onChange: (event) => {
+            const value = event && event.target ? event.target.value : ''
+            const project = projects.find((item) => item.root === value)
+            if (project && typeof openProjectFiles === 'function') {
+              openProjectFiles(project.root, project.name)
+            }
+          },
+        },
+          h('option', { value: '' }, t('files.switchProject')),
+          ...projects.map((project) => h('option', { key: project.root, value: project.root },
+            project.name + ' — ' + abbreviatePath(project.root, snapshot.home)))))
+    }
+
     function isWorkspaceRootRegistered(ctx, root) {
       const state = ctx.workspaces && ctx.workspaces.list ? ctx.workspaces.list.getSnapshot() : undefined
       const items = state && Array.isArray(state.items) ? state.items : []
@@ -1857,12 +2381,20 @@ window.__ModuleLoader__.load({
       rememberPrompt,
       normalizeSuppressed,
       createSuppressionManager,
+      sessionFileAddress,
+      projectFilesFromSnapshot,
+      projectFilesTabKey,
+      createProjectFilesManager,
       createPromptManager,
       createSessionController,
       buildRows,
       EnvironmentRow,
       RegistrationOverlay,
       SuppressionOverlay,
+      ProjectFilesBody,
+      FilesProjectSwitcher,
+      FILES_KIND,
+      FILES_TAB_ID,
     }
 
     return {
@@ -1874,6 +2406,66 @@ window.__ModuleLoader__.load({
         const controllers = new Map()
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'cross-project-access.locale')
         const suppression = createSuppressionManager({ form: null })
+        const filesTransport = createStore({ status: 'loading' })
+        const listProjectDirectory = async (sessionId, root, dir, signal) => {
+          if (filesTransport.get().status !== 'ready') {
+            return {
+              ok: false,
+              error: { code: 'cross-project-files/unavailable', message: t('files.unavailable') },
+            }
+          }
+          const remote = typeof ctx.get === 'function' ? ctx.get('remote.crossProjectFiles') : undefined
+          if (!remote || typeof remote.list !== 'function') {
+            return {
+              ok: false,
+              error: { code: 'cross-project-files/unavailable', message: t('files.unavailable') },
+            }
+          }
+          try {
+            return await remote.list(sessionId, root, dir, signal)
+          } catch (error) {
+            return { ok: false, error }
+          }
+        }
+        const projectFilesManager = createProjectFilesManager({ list: listProjectDirectory, t })
+        ctx.effect(() => {
+          const remote = ctx.remote
+          if (!remote || typeof remote.$mount !== 'function') {
+            filesTransport.set({ status: 'unavailable' })
+            return () => {}
+          }
+          let active = true
+          let disposeContribution = null
+          filesTransport.set({ status: 'loading' })
+          let mounting
+          try {
+            mounting = Promise.resolve(remote.$mount(FILES_REMOTE_CONTRIBUTION))
+          } catch {
+            filesTransport.set({ status: 'unavailable' })
+            return () => {}
+          }
+          mounting.then((dispose) => {
+            if (!active) {
+              if (typeof dispose === 'function') {
+                const result = dispose()
+                if (result && typeof result.catch === 'function') result.catch(() => {})
+              }
+              return
+            }
+            disposeContribution = dispose
+            filesTransport.set({ status: 'ready' })
+          }, () => {
+            if (active) filesTransport.set({ status: 'unavailable' })
+          })
+          return () => {
+            active = false
+            if (typeof disposeContribution === 'function') {
+              const result = disposeContribution()
+              if (result && typeof result.catch === 'function') result.catch(() => {})
+            }
+          }
+        }, 'cross-project-access.project-files-remote')
+        ctx.effect(() => () => { projectFilesManager.dispose() }, 'cross-project-access.project-files-manager')
         const promptManager = createPromptManager({
           storage,
           t,
@@ -1938,6 +2530,60 @@ window.__ModuleLoader__.load({
           }
           return controller
         }
+        const useSessionProjects = (sessionId, selector) => {
+          const controller = controllerOf(sessionId)
+          const value = controller.face().useCross(selector)
+          React.useEffect(() => { controller.ensure() }, [controller])
+          return value
+        }
+        let openFilesTab = null
+        ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
+          const sidebarRight = scope.sidebarRight
+          const sidebarRightTabs = scope.sidebarRightTabs
+          if (!sidebarRight || !sidebarRightTabs) return
+          openFilesTab = (sessionId, root, name) => {
+            if (typeof sidebarRight.openTab !== 'function') return false
+            try {
+              sidebarRight.openTab(FILES_KIND, { params: { root, name } })
+              return true
+            } catch {
+              return false
+            }
+          }
+          scope.effect(() => sidebarRightTabs.register({
+            id: FILES_TAB_ID,
+            kind: FILES_KIND,
+            priority: 'extension',
+            title: () => t('files.title'),
+          }), 'cross-project-access.project-files-type')
+          scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+            name: 'sidebar.right.pane.tab',
+            key: FILES_TAB_ID,
+            locale: NS,
+            inject: (sessionId) => ({
+              sessionId,
+              useProjects: (selector) => useSessionProjects(sessionId, selector),
+              useFiles: (selector) => useStore(projectFilesManager.store, selector),
+              useFilesTransport: (selector) => useStore(filesTransport, selector),
+              tabKey: (tabId) => projectFilesTabKey(sessionId, tabId),
+              open: (tabId, root, title, navigationRevision) =>
+                projectFilesManager.open(sessionId, tabId, root, title, navigationRevision),
+              toggleDirectory: (tabId, path, expanded) =>
+                projectFilesManager.toggleDirectory(sessionId, tabId, path, expanded),
+              refresh: (tabId) => projectFilesManager.refresh(sessionId, tabId),
+            }),
+          }, ProjectFilesBody))
+          scope.slots.inject('sidebar.right.tab.files.actions', () => scope.slots.register({
+            name: 'sidebar.right.tab.files.actions',
+            id: 'cross-project-access.files-switcher',
+            order: 20,
+            locale: NS,
+            inject: (sessionId) => ({
+              useProjects: (selector) => useSessionProjects(sessionId, selector),
+              openProjectFiles: (root, name) => (openFilesTab === null ? false : openFilesTab(sessionId, root, name)),
+            }),
+          }, FilesProjectSwitcher))
+        })
         ctx.effect(() => () => {
           for (const controller of controllers.values()) controller.dispose()
           controllers.clear()
@@ -1984,6 +2630,7 @@ window.__ModuleLoader__.load({
             suppress: (root) => suppression.suppress(root),
             unsuppress: (root) => suppression.unsuppress(root),
             openSuppressManager: () => suppression.openManage(),
+            openFiles: (root, name) => (openFilesTab === null ? false : openFilesTab(sessionId, root, name)),
           }),
         }, EnvironmentRow))
       },

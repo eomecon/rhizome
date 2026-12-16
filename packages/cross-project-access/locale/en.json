@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Cross-project access",
-    "description": "Shows attempted external project access in the Environment rows of the Session panel, offers workspace registration for unregistered git roots, and lets you hide projects."
+    "description": "Shows attempted external project access in the Environment rows of the Session panel, offers workspace registration for unregistered git roots, lets you hide projects, and browses project files in the right Sidebar."
   }
 }

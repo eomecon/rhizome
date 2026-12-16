@@ -40,20 +40,21 @@ DSH 当前的模型是“一个工作区 = 一个已注册的项目目录”，�
 
 插件包位于 `packages/cross-project-access/`，包名为 `@eomecon/dsh-cross-project-access`。包含两个入口：
 
-1. **Host 入口**（`index.js`）：注册一个 session projection，从会话日志纯函数地提取外部路径。
-2. **Client 入口**（`client.js`）：读取该 projection，对路径做项目分类，注册 Environment 行，并渲染自动注册确认窗与屏蔽管理界面。
+1. **Host 入口**（`index.js`）：注册一个 session projection，从会话日志纯函数地提取外部路径；同时提供只读的 `crossProjectFiles/list` 服务供项目文件面板列出一层目录。
+2. **Client 入口**（`client.js`）：读取该 projection，对路径做项目分类，注册 Environment 行，并渲染自动注册确认窗、屏蔽管理界面和项目文件面板。
 
 Host 入口额外导出 schemastery `Config`，包含 volatile 字段 `suppressed: string[]`（项目根目录规范化路径，默认空数组），并把该字段通过 DSH 设置配置表单暴露给浏览器。Client 通过 Cordis `ctx.inject(['configForms'], ...)` 取得 `configForms` 服务，再调用 `configForms.get('cross-project-access')` 读写该字段；该设置由 Host 持久化并跨浏览器共享。
 
-不新增自定义 Host Remote。Client 端只使用 DSH 现有的公开 Remote 和服务：
+新增一个只读的自定义 Host Remote `crossProjectFiles/list`：Host 提供普通 Cordis service（带 `typertRemote` 绑定与 `remoteMethods` 原型标记），走 Gateway 的 SRC 发现；Client 手写最小 Typert Remote contribution 并通过 `ctx.remote.$mount(...)` 挂载，不需要构建步骤生成 Typert 产物。Client 端其余能力使用 DSH 现有的公开 Remote 和服务：
 
 - `remote.directoryPicker.list(path)`：列出一个 Host 目录的直接子目录，用来在外部路径的祖先目录中查找 `.git` 目录。该命名空间始终由 workspace-controller 生成并挂载；具体后端可能不支持列表，此时调用返回 `RemoteError("directory-picker/unavailable")`。能力不可用时的行为见 5.3。
 - `remote.workspaceFiles.stat(sessionId, path)`：检测 `.git` 文件（git worktree / submodule 的情况）。该服务对 workspace 之外的绝对路径也可只读调用。
 - `remote.workspace.create({ path })`：注册工作区。
 - `ctx.workspaces.list`：读取已注册工作区列表。
 - `ctx.remote.$host.home`：Host home 目录，用于路径缩写为 `~`；在首个连接帧到达前为 `undefined`。
+- `crossProjectFiles/list(sessionId, root, dir, signal)`：本插件新增的只读目录列表 Remote，返回单层 `entries`（文件/目录/其他）和 `truncated`。
 
-选择理由：projection 遵循“会话日志是唯一事实来源”，历史会话和刷新后都能还原；分类和 UI 留在 Client，不引入需要生成步骤的 Typert Remote；避免使用会向会话日志追加命令事件的 slash command 桥接。
+选择理由：projection 遵循“会话日志是唯一事实来源”，历史会话和刷新后都能还原；分类和 UI 留在 Client；文件列表使用只读 Remote 且服务端校验项目根边界，避免使用会向会话日志追加命令事件的 slash command 桥接。
 
 ## 4. Host 端：`crossProjectAccess` projection
 
@@ -140,6 +141,18 @@ Host 入口以 `export async function apply(ctx)` 注册 projection：
 
 注册失败或缺少 `sessionProjections` 时插件不激活，不影响 DSH 其他功能。测试中模拟 `sessionProjections.register` 返回 rejected Promise，断言 `await apply(ctx)` 被拒绝。
 
+### 4.5 `crossProjectFiles/list` 只读目录服务
+
+- Host 在 `ctx.provide` 可用时提供普通 service `crossProjectFiles`（对象带 `typertRemote = { service, serviceKey: 'crossProjectFiles', namespace: 'crossProjectFiles' }`，原型带 `@deepseek-ai/dsh-typert-protocol/remote-methods` 标记 `list` 为 direct）；Gateway 通过 SRC 发现方法与参数名。
+- 方法签名：`async list(sessionId, root, dir, signal)`。返回 `{ path, entries: [{ name, type: 'file' | 'directory' | 'other' }], truncated }`。
+- 允许的根：
+  - 当前会话 `crossProjectAccess` view 的 `root`；
+  - 已注册工作区根，且至少一个 `accesses` 路径位于该根下；
+  - Git 根（含 `.git` 目录或文件），且至少一个 `accesses` 路径位于该根下。
+  其余根返回错误；`dir` 必须在根内；相对路径、NUL、非目录和不可读目录返回错误。
+- 不修改文件，不改变会话工作区或权限；读取使用 Node `fs.promises`，单层最多 1,000 项，超出时按名称排序后截断并标记 `truncated`；符号链接目标用于分类；支持请求取消检查。
+- 失败以普通错误返回；Client 在项目文件面板内显示错误文本，不影响 Environment 行和注册提示。
+
 ## 5. Client 端：分类与控制器
 
 Client 不对会话事件做任何折叠，只读取 `ctx.sessions.list` 快照中 `projectionsBySession[sessionId].values.crossProjectAccess`。
@@ -152,7 +165,8 @@ Client 入口返回 `{ inject, apply }`：
 - **可选能力**（缺失时降级）：
   - `remote.directoryPicker` 及其 `list` 方法、`remote.workspaceFiles` 及其 `stat` 方法、`remote.workspace` 及其 `create` 方法：它们是 `remote` 服务下按需出现的命名空间，通过 `ctx.get(...)` 探测；缺失或调用返回能力错误时按 5.5 处理。
   - 这些可选命名空间由 `dsh-api-remotes` 异步挂载；在每次分类和弹窗检查时用 `ctx.get(...)` 重新探测，不只在 `apply` 时探测一次。
-  - `configForms` 服务（由 `@deepseek-ai/dsh-client-ui-settings` 提供）：通过 `ctx.get('configForms')` 探测；缺失或对应配置表单不可用时，屏蔽按钮和管理入口隐藏，项目显示与注册提示照常工作。Client manifest 的 `dsh.client.inject` 声明该包以保证加载顺序。
+  - `configForms` 服务（由 `@deepseek-ai/dsh-client-ui-settings` 提供）：通过可选 `ctx.inject(['configForms'], ...)` 绑定，晚到或替换时重新绑定；缺失或对应配置表单不可用时，屏蔽按钮和管理入口隐藏，项目显示与注册提示照常工作。Client manifest 的 `dsh.client.inject` 声明该包以保证加载顺序。
+  - `sidebarRight`、`sidebarRightTabs` 服务（右侧边栏与文件页插件）：通过可选 `ctx.inject(['sidebarRight', 'sidebarRightTabs'], ...)` 注册“项目文件”页签类型、页体和内置文件页头部的项目切换器；缺失时不注册这些界面，Environment 行、屏蔽和注册提示照常工作。Client manifest 的 `dsh.client.inject` 声明 `@deepseek-ai/dsh-client-ui-sidebar-right` 和 `@deepseek-ai/dsh-client-ui-sidebar-files` 以保证加载顺序。
   - `ctx.remote.$host.home`：是必需 `remote` 服务上的普通属性，不是 Cordis 服务，首个连接帧到达前为 `undefined`；其变化通过订阅 `connection/reset`（见 5.4）重新发布到界面。
   - `shell.overlay`：是槽位声明，不是 Cordis 服务，不能用 `ctx.get('shell.overlay')` 探测。覆盖层通过 `ctx.slots.inject('shell.overlay', () => ...)` 注册；该注册回调执行（或 `ctx.slots.spec('shell.overlay') !== undefined`）即视为可用；槽位声明不存在时回调不执行，视为不可用。
 - `sessions`、`workspaces` 的快照通过 `ctx.effect` 订阅；订阅句柄随插件卸载释放。
@@ -234,6 +248,7 @@ Client 入口返回 `{ inject, apply }`：
   - 已注册工作区：显示工作区标题、缩写路径（`ctx.remote.$host.home` 可用时把 home 缩写为 `~`，否则显示完整路径）、访问标签“只读”或“读写”。
   - 未注册 git 项目：显示目录名、缩写路径、访问标签、“未注册”标记；当 `remote.workspace` 和 `shell.overlay` 可用时显示“注册为工作区”文本按钮，点击重新打开确认窗。
   - 项目行在屏蔽可用时还显示“屏蔽”文本按钮；屏蔽写入 Host 配置后该行消失，并阻止对应项目的注册确认窗。
+  - 项目行在右侧边栏服务可用时还显示“查看文件”文本按钮；点击打开/切换到右侧边栏“项目文件”页并定位到该项目。
   - 非项目路径不渲染任何行。
   - 每行的 `title`/悬停说明包含“按工具调用参数统计的尝试访问”。
 - 存在被屏蔽项目且 `shell.overlay` 可用时，末尾显示一行弱化的“已屏蔽 N 项”，带“管理”文本按钮；`configForms` 不可用或不可写时按钮隐藏或禁用。点击后打开屏蔽管理对话框，列出被屏蔽项目并逐项提供“取消屏蔽”。
@@ -274,6 +289,20 @@ Client 入口返回 `{ inject, apply }`：
 - 管理对话框通过 `shell.overlay` 注册，支持列表、逐项取消屏蔽、Escape/遮罩关闭（非忙碌时）、焦点进入与恢复，以及写入中的禁用状态。
 - `configForms` 服务或 `shell.overlay` 不可用时，屏蔽按钮与管理入口隐藏或禁用；屏蔽过滤仍依据已加载的 Host 配置生效。
 
+### 6.5 项目文件面板
+
+- Client 手写最小 `crossProjectFiles/list` Remote contribution，在 `apply` 的 effect 中通过 `ctx.remote.$mount(...)` 挂载并随插件卸载释放；`filesTransport` store 状态为 `loading` / `ready` / `unavailable`，列表调用前检查该状态。服务不可用或挂载失败时面板显示本地化错误。
+- 右侧边栏注册新页签类型：kind 为 `cross-project-files`，id 为 `@eomecon/dsh-cross-project-access/files`，标题“项目文件”/“Project files”；页签 body 通过 `ctx.slots.inject('sidebar.right.pane.tab', ...)` 注册；在 `sidebar.right.tab.files.actions` 注册内置文件页头部的项目切换器。
+- Environment 行的“查看文件”和内置文件页切换器都调用 `ctx.sidebarRight.openTab('cross-project-files', { params: { root, name } })`；同类页签在同一 pane 内去重并更新 `navigation.params`/`revision`，页签 body 依据参数和 revision 切换项目根。
+- 页签 body：
+  - 顶部项目下拉列出当前 Session 控制器的 `registered` 与 `git` 项目（屏蔽项已过滤），当前根不在列表时补一个选项；选择项目后在同一页签内切换根目录。
+  - 提供“刷新”按钮；不监听文件系统变更。
+  - 通过 `renderFactorySlot('sidebar.files.tree', input)` 复用 DSH 原生文件树；目录展开按需调用 `crossProjectFiles/list` 获取单层列表，缓存到当前根代数内；切换根目录或卸载时丢弃过期结果并取消请求。
+  - 文件点击使用 `dsh-resource://file/session/<sessionId>/<绝对路径>` 地址调用 `tab.actions.openResource`，由现有预览类型读取文件；不改变会话工作区。
+- 项目文件 manager 以 `(sessionId, tabId)` 为键保存 `root`、`title`、扁平 `entries`、`expanded`、`directories` 状态、`navigationRevision`、请求代数与错误；`open`/`toggleDirectory`/`refresh`/`dispose` 全部可单测。面板状态在页签重新挂载时保留；外部 navigation revision 变化时按新参数切换根。
+- 隐藏文件（点开头）作为 `hidden` 行弱化显示；目录加载失败在对应目录行显示错误；根加载失败时显示错误且不清除项目选择器。
+- 该功能只读，不提供文件搜索、编辑或文件系统 watch。
+
 ## 7. 错误处理
 
 - Host：
@@ -285,11 +314,12 @@ Client 入口返回 `{ inject, apply }`：
   - 工作区快照未就绪或处于错误：按 5.4 门禁处理，不基于不完整列表分类或弹窗。
   - `remote.directoryPicker` 缺失或返回 `directory-picker/unavailable`：按 5.5 降级。
   - Host 配置表单不可用、不可写或写入失败：屏蔽控件隐藏/禁用，管理对话框内显示错误；不影响项目显示与注册提示。
+  - `crossProjectFiles/list` 不可用、挂载失败、根/路径校验失败、目录不存在或不可读：项目文件面板显示错误，不影响 Environment 行、屏蔽和注册提示；列表请求按页签代数丢弃过期结果，卸载时中止。
   - 路径级目录列表失败：不中断其他路径的分类。
   - `remote.workspaceFiles` 失败：不影响 `.git` 目录检测。
   - 注册失败：留在对话框内，不关闭、不写提示记录，不清空其他外部项目。
   - 异步分类期间输入变化或卸载：取消进行中的请求，丢弃过期代数结果，不发布陈旧快照。
-  - 插件卸载：释放 sessions/workspaces 订阅和配置表单订阅，取消远程请求，清空控制器、缓存、屏蔽状态和对话框队列。
+  - 插件卸载：释放 sessions/workspaces 订阅和配置表单订阅，取消远程请求，卸载手动挂载的 Remote contribution，清空控制器、项目文件 manager、缓存、屏蔽状态和对话框队列。
 
 ## 8. 已知限制
 
@@ -305,6 +335,8 @@ Client 入口返回 `{ inject, apply }`：
 10. **提示记录是浏览器本地的**：另一个浏览器或清空 localStorage 后会再次提示；屏蔽列表则保存在 Host 设置中，跨浏览器共享。
 11. **分类开销**：每次影响输入的投影或工作区变化都会重新列出候选目录，首版不做跨代数缓存。
 12. **屏蔽依赖 Host 配置表单**：未组合设置插件或配置表单不可用时，用户无法通过界面屏蔽项目；屏蔽只隐藏展示和注册提示，不改变权限或工具行为。
+13. **项目文件只读且依赖右侧边栏**：未组合 `sidebarRight`/`sidebarRightTabs` 或文件树 Factory 时不显示项目文件入口；面板不监听文件系统变更，只能手动刷新，也没有搜索、编辑或写文件能力。
+14. **项目文件列表的根限制**：Host 只允许当前工作区、已注册工作区或包含当前会话已访问路径的 Git 根；如果客户端传入其他外部目录会被拒绝。单个目录层最多返回 1,000 项，超出时标记截断。
 
 ## 9. 测试计划
 
@@ -363,6 +395,8 @@ Client 入口返回 `{ inject, apply }`：
   - 会话切换使用独立控制器且缓存隔离；插件卸载时取消请求、取消订阅、清理对话框和缓存；
   - 界面状态：`remoteSkipped` 与 `truncated` 行；条目总数 6 时不折叠（放不下的行数为 1，少于 2），7 条时折叠为前 5 条加“还有 2 个”控件；`connection/reset` 后 home 到达使 `~` 缩写更新；尝试访问说明出现在悬停文本中。
   - 非项目路径不显示任何行；Host 配置表单加载中暂不弹窗；屏蔽项目后行与确认窗消失，排队/当前（非忙碌）对话框被跳过且不写提示记录；取消屏蔽后条目恢复；管理对话框列出、逐项取消屏蔽、写入失败显示错误、Escape/遮罩关闭；配置表单缺失时屏蔽控件隐藏且项目显示照常。
+  - Host 项目文件列表：仅允许当前工作区、注册工作区（包含已访问路径）和含 `.git` 的 Git 根；目录越界、相对路径、未知会话、非目录和非注册根被拒绝；返回排序后的文件/目录条目和截断标志。
+  - Client 项目文件：Remote contribution 手动挂载/卸载；项目文件页签类型、页签 body、内置文件页头切换器和 Environment 查看文件按钮注册；manager 加载/展开/刷新/错误/旧代数丢弃/卸载取消；页面项目下拉、树打开文件地址和刷新按钮；无项目时切换器返回空。
 
 ### 9.4 包级检查
 
@@ -385,6 +419,7 @@ packages/cross-project-access/
   README.zh.md
   test/projection.test.js
   test/classification.test.js
+  test/files.test.js
   test/plugin.test.js
 docs/superpowers/specs/2026-12-16-cross-project-access-design.md
 ```
@@ -392,6 +427,6 @@ docs/superpowers/specs/2026-12-16-cross-project-access-design.md
 - `package.json`：
   - `type: "module"`；`exports` 包含 `.`、`./client`、`./locale/*.json`、`./icon`；`files` 列出运行时文件、locale、icon 和 README。
   - `engines.dsh`: `^0.3.0-rc.2`。
-  - `dsh.bundle.patch` 指向 `./cordis.patch.yml`；`dsh.client.platform: "web"`，`dsh.client.inject` 至少包含 `@deepseek-ai/dsh-api-remotes`、`@deepseek-ai/dsh-api-session-controller`、`@deepseek-ai/dsh-api-workspace-controller`、`@deepseek-ai/dsh-api-workspace-files`、`@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-session-panel`，用于控制加载顺序。
-  - `dependencies` 增加与 DSH 同版本的 `zod`（`4.6.6`）；测试不引入其他运行时依赖。
+  - `dsh.bundle.patch` 指向 `./cordis.patch.yml`；`dsh.client.platform: "web"`，`dsh.client.inject` 至少包含 `@deepseek-ai/dsh-api-remotes`、`@deepseek-ai/dsh-api-session-controller`、`@deepseek-ai/dsh-api-workspace-controller`、`@deepseek-ai/dsh-api-workspace-files`、`@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-session-panel`、`@deepseek-ai/dsh-client-ui-settings`、`@deepseek-ai/dsh-client-ui-sidebar-right`、`@deepseek-ai/dsh-client-ui-sidebar-files`，用于控制加载顺序。
+  - `dependencies` 包含 `zod`（`4.6.6`）和与 DSH 同版本的 `@deepseek-ai/schemastery`（`3.20.0`）；项目文件 Remote 通过仓库自带协议形状手写 contribution，不增加其他运行时依赖。
 - 仓库根 README 与 README.zh 的插件列表增加本插件条目。

@@ -59,6 +59,25 @@ disabled and the normal project rows still work. Automatic registration prompts
 wait while the Host config form is still loading; manually clicking
 **Register as workspace** still works.
 
+## Project files
+
+Every project row also has a **View files** action. The header of the built-in
+Files page gains a **Switch project** selector for the same projects. Both open
+the right Sidebar's **Project files** page and switch its file tree to the
+chosen project root in place, without creating a Session or changing the
+Session's workspace, working directory, or permissions.
+
+The project selector lists the Session's Environment projects: registered
+workspaces and unregistered Git roots. Hidden projects are omitted. File rows
+open through the normal preview tabs; directory rows expand with one-level
+listings, and the page has a manual **Refresh** action.
+
+The Host only lists the current workspace root, registered workspace roots, or
+Git roots that contain a path accessed by the Session. Listing is read-only
+and bounded to 1,000 entries per directory. The page requires the right Sidebar
+and files plugins; if the listing service is unavailable it shows an error
+instead of files.
+
 ## Limitations
 
 - Shell commands (`bash`, `pwsh`, `terminal`) are not parsed, so paths used only
@@ -77,3 +96,5 @@ wait while the Host config form is still loading; manually clicking
   the panel later shows it.
 - Prompt records live in this browser's `localStorage`. Another browser or
   cleared storage prompts again, while hiding follows the Host settings.
+- Project files are read-only, do not watch the filesystem, and must be
+  refreshed manually; the tree has no search box.

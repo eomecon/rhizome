@@ -6,6 +6,7 @@
  * live in the Client half.
  */
 import path from 'node:path'
+import { lstat, readdir, stat } from 'node:fs/promises'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 
@@ -18,7 +19,9 @@ export const Config = Schema.object({
 })
 
 const MAX_PATHS = 100
+const MAX_LIST_ENTRIES = 1000
 const PATCH_PATH = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm
+const REMOTE_METHOD_MARKER = '@deepseek-ai/dsh-typert-protocol/remote-methods'
 
 function platformOf(platform) {
   return platform === 'win32' ? 'win32' : 'posix'
@@ -204,6 +207,179 @@ const stateSchema = z.object({
   view: viewSchema,
 })
 
+function normalizeHostPath(value) {
+  if (typeof value !== 'string' || value.trim() === '' || value.includes('\0') || !path.isAbsolute(value)) {
+    return undefined
+  }
+  return path.resolve(value)
+}
+
+function sameOrInside(root, target) {
+  const relative = path.relative(root, target)
+  return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))
+}
+
+function samePath(left, right) {
+  return sameOrInside(left, right) && sameOrInside(right, left)
+}
+
+function throwIfAborted(signal) {
+  if (signal && signal.aborted) {
+    const error = new Error('cross-project-files: request aborted')
+    error.name = 'AbortError'
+    throw error
+  }
+}
+
+function serviceOf(ctx, name) {
+  if (typeof ctx.get === 'function') return ctx.get(name)
+  return ctx[name]
+}
+
+async function isAllowedProjectRoot(ctx, session, root) {
+  const projections = ctx.sessionProjections ?? serviceOf(ctx, 'sessionProjections')
+  if (!projections || typeof projections.getProjections !== 'function') return false
+  let view
+  try {
+    const snapshot = projections.getProjections(session, ['crossProjectAccess'])
+    view = snapshot && snapshot.values ? snapshot.values.crossProjectAccess : undefined
+  } catch {
+    return false
+  }
+  if (!view || typeof view !== 'object') return false
+  const sessionRoot = normalizeHostPath(view.root)
+  if (sessionRoot !== undefined && samePath(sessionRoot, root)) return true
+  const accessPaths = []
+  if (Array.isArray(view.accesses)) {
+    for (const entry of view.accesses) {
+      const accessPath = normalizeHostPath(entry && entry.path)
+      if (accessPath !== undefined) accessPaths.push(accessPath)
+    }
+  }
+  if (!accessPaths.some((accessPath) => sameOrInside(root, accessPath))) return false
+  const registry = serviceOf(ctx, 'workspaceRegistry')
+  if (registry && typeof registry.list === 'function') {
+    let workspaces = []
+    try {
+      workspaces = registry.list()
+    } catch {
+      workspaces = []
+    }
+    if (Array.isArray(workspaces)) {
+      for (const workspace of workspaces) {
+        const workspacePath = normalizeHostPath(workspace && workspace.path)
+        if (workspacePath !== undefined && samePath(workspacePath, root)) return true
+      }
+    }
+  }
+  try {
+    const marker = await lstat(path.join(root, '.git'))
+    if (marker.isDirectory() || marker.isFile()) return true
+  } catch {
+    // Not a Git root; keep rejecting unless the root was otherwise allowed.
+  }
+  return false
+}
+
+async function listProjectDirectory(ctx, sessionId, rootValue, dirValue, signal, maxEntries) {
+  throwIfAborted(signal)
+  const sessions = serviceOf(ctx, 'sessions')
+  const session = sessions && typeof sessions.get === 'function' ? sessions.get(sessionId) : undefined
+  if (!session) throw new Error('cross-project-files: session is unavailable')
+  const root = normalizeHostPath(rootValue)
+  const dir = normalizeHostPath(dirValue)
+  if (root === undefined || dir === undefined) {
+    throw new Error('cross-project-files: path must be absolute')
+  }
+  if (!sameOrInside(root, dir)) {
+    throw new Error('cross-project-files: path is outside the project root')
+  }
+  if (!(await isAllowedProjectRoot(ctx, session, root))) {
+    throw new Error('cross-project-files: root is not an allowed project root')
+  }
+  throwIfAborted(signal)
+  let directoryStat
+  try {
+    directoryStat = await stat(dir)
+  } catch {
+    throw new Error('cross-project-files: directory is unavailable')
+  }
+  if (!directoryStat.isDirectory()) {
+    throw new Error('cross-project-files: path is not a directory')
+  }
+  throwIfAborted(signal)
+  let dirents
+  try {
+    dirents = await readdir(dir, { withFileTypes: true })
+  } catch {
+    throw new Error('cross-project-files: directory could not be read')
+  }
+  throwIfAborted(signal)
+  dirents.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+  const truncated = dirents.length > maxEntries
+  const selected = dirents.slice(0, maxEntries)
+  const entries = []
+  for (const dirent of selected) {
+    const fullPath = path.join(dir, dirent.name)
+    let type
+    if (dirent.isDirectory()) {
+      type = 'directory'
+    } else if (dirent.isFile()) {
+      type = 'file'
+    } else if (dirent.isSymbolicLink()) {
+      try {
+        const target = await stat(fullPath)
+        type = target.isDirectory() ? 'directory' : target.isFile() ? 'file' : 'other'
+      } catch {
+        type = 'other'
+      }
+    } else {
+      type = 'other'
+    }
+    entries.push({ name: dirent.name, type })
+  }
+  throwIfAborted(signal)
+  return { path: dir, entries, truncated }
+}
+
+class CrossProjectFilesService {
+  constructor(ctx, options = {}) {
+    this.ctx = ctx
+    this.maxEntries = Number.isSafeInteger(options.maxEntries) && options.maxEntries > 0
+      ? options.maxEntries
+      : MAX_LIST_ENTRIES
+    this.typertRemote = Object.freeze({
+      service: this,
+      serviceKey: 'crossProjectFiles',
+      namespace: 'crossProjectFiles',
+    })
+  }
+
+  async list(sessionId, root, dir, signal) {
+    return listProjectDirectory(this.ctx, sessionId, root, dir, signal, this.maxEntries)
+  }
+}
+
+Object.defineProperty(CrossProjectFilesService.prototype, REMOTE_METHOD_MARKER, {
+  configurable: true,
+  value: Object.freeze({
+    version: 1,
+    methods: Object.freeze([
+      Object.freeze({ method: 'list', invocation: Object.freeze({ kind: 'direct' }) }),
+    ]),
+  }),
+})
+
+/**
+ * Create the read-only project file listing service registered on the Host.
+ * @param ctx - Host plugin context with sessions, projections, and workspace registry access.
+ * @param options - optional listing limits for tests.
+ * @returns the service object bound to the `crossProjectFiles` Remote namespace.
+ */
+export function createCrossProjectFilesService(ctx, options = {}) {
+  return new CrossProjectFilesService(ctx, options)
+}
+
 /**
  * Register the session projection. The awaited registration makes a rejected
  * registration fail plugin activation instead of leaving a half-active plugin.
@@ -213,6 +389,9 @@ export async function apply(ctx) {
     ctx.inject(['settings'], (scope) => {
       scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber))
     })
+  }
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('crossProjectFiles', createCrossProjectFilesService(ctx))
   }
   await ctx.sessionProjections.register({
     key: 'crossProjectAccess',
