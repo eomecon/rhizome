@@ -1,0 +1,62 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+const root = new URL('../', import.meta.url)
+const readText = (name) => readFile(new URL(name, root), 'utf8')
+const readJson = async (name) => JSON.parse(await readText(name))
+
+test('package manifest declares the bundle, client entry, and zod dependency', async () => {
+  const pkg = await readJson('package.json')
+  assert.equal(pkg.name, '@eomecon/dsh-cross-project-access')
+  assert.equal(pkg.type, 'module')
+  assert.equal(pkg.exports['.'], './index.js')
+  assert.equal(pkg.exports['./client'], './client.js')
+  assert.equal(pkg.exports['./locale/*.json'], './locale/*.json')
+  assert.equal(pkg.exports['./icon'], './icon.svg')
+  assert.equal(pkg.engines.dsh, '^0.3.0-rc.2')
+  assert.equal(pkg.dependencies.zod, '4.6.6')
+  assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
+  assert.equal(pkg.dsh.client.platform, 'web')
+  for (const name of [
+    '@deepseek-ai/dsh-api-remotes',
+    '@deepseek-ai/dsh-api-session-controller',
+    '@deepseek-ai/dsh-api-workspace-controller',
+    '@deepseek-ai/dsh-api-workspace-files',
+    '@deepseek-ai/dsh-client-ui-layout',
+    '@deepseek-ai/dsh-client-ui-session-panel',
+  ]) {
+    assert.ok(pkg.dsh.client.inject.includes(name), `missing client inject ${name}`)
+  }
+  for (const name of [
+    'index.js',
+    'client.js',
+    'cordis.patch.yml',
+    'locale/*.json',
+    'icon.svg',
+    'README.md',
+    'README.zh.md',
+  ]) {
+    assert.ok(pkg.files.includes(name), `missing published file ${name}`)
+  }
+})
+
+test('locales carry plugin card metadata and the patch inserts the package row', async () => {
+  const zh = await readJson('locale/zh.json')
+  const en = await readJson('locale/en.json')
+  assert.equal(zh.meta.title, '跨项目访问')
+  assert.equal(en.meta.title, 'Cross-project access')
+  assert.ok(zh.meta.description.length > 0)
+  assert.ok(en.meta.description.length > 0)
+  const patch = await readText('cordis.patch.yml')
+  assert.match(patch, /id: cross-project-access/)
+  assert.match(patch, /name: '@eomecon\/dsh-cross-project-access'/)
+})
+
+test('icon is a self-contained 36px SVG', async () => {
+  const svg = await readText('icon.svg')
+  assert.match(svg, /width="36"/)
+  assert.match(svg, /height="36"/)
+  assert.match(svg, /viewBox="0 0 36 36"/)
+  assert.doesNotMatch(svg, /<script|<style|<image|<foreignObject|\son\w+=/)
+})

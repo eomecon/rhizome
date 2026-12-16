@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cross-project access",
+    "description": "Shows attempted cross-project tool access in the Environment rows of the Session panel and offers to register unregistered git roots as workspaces."
+  }
+}

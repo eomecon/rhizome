@@ -1,0 +1,3 @@
+- insert:
+    - id: cross-project-access
+      name: '@eomecon/dsh-cross-project-access'

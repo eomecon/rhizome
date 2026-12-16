@@ -1,0 +1,64 @@
+{
+  "name": "@eomecon/dsh-cross-project-access",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Show attempted cross-project tool access in the Session Environment panel and offer workspace registration for unregistered git roots.",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "workspace",
+    "session",
+    "cross-project"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eomecon/rhizome.git",
+    "directory": "packages/cross-project-access"
+  },
+  "bugs": {
+    "url": "https://github.com/eomecon/rhizome/issues"
+  },
+  "homepage": "https://github.com/eomecon/rhizome#readme",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh.md"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-api-workspace-files",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-session-panel"
+      ]
+    }
+  }
+}
