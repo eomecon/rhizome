@@ -18,6 +18,12 @@ npm config set //npm.pkg.github.com/:_authToken <GITHUB_TOKEN>
 dsh plugin --profile web add @eomecon/dsh-cross-project-access
 ```
 
+## 兼容性
+
+- DSH 版本：已发布的 `0.2.x` 与 `0.3.x` 系列，覆盖 `0.2.0-rc.1` 到 `0.3.x`。当前 `0.3.0-rc.2` 安装已验证；在 `0.2.x` 上通过能力探测和可选槽位/服务降级。
+- 客户端：浏览器 Web 与桌面端（内嵌同一 Web UI）。Client manifest 保持 `platform: "web"`；浮层声明 `data-window-drag-exclude`，避免 macOS 桌面端把按钮点击当成窗口拖动。
+- 可选能力缺失时不会阻塞插件激活：Git 改动视图需要 Forge 的 `remote.forgePanel` 服务，终端视图需要终端服务/相关包，Environment 行需要会话面板槽位；缺少能力时对应入口隐藏或显示本地化不可用提示。
+
 ## 使用
 
 打开一个会话并显示它的会话面板。**Environment** 只显示会话尝试访问当前工作区之外项目时对应的行：

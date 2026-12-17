@@ -1433,6 +1433,7 @@ test('SuppressionOverlay lists suppressed projects, unsuppresses them, and handl
   const element = T.SuppressionOverlay({ manager, t: tf })
   const dialog = findNodes(element, (node) => node.props && node.props.role === 'dialog')[0]
   assert.ok(dialog)
+  assert.ok(dialog.props['data-window-drag-exclude'] === '')
   assert.match(textOf(element), /suppressed\.title/)
   assert.match(textOf(element), /\/b\/repo/)
   assert.match(textOf(element), /\/c\/lib/)
@@ -1490,6 +1491,7 @@ test('RegistrationOverlay renders the dialog and cancel records the prompt', () 
   const element = T.RegistrationOverlay({ dialog: pm.store, confirm: pm.confirm, cancel: pm.cancel, t: tf })
   const dialog = findNodes(element, (node) => node.props && node.props.role === 'dialog')[0]
   assert.ok(dialog)
+  assert.ok(dialog.props['data-window-drag-exclude'] === '')
   assert.match(textOf(element), /dialog\.title/)
   assert.match(textOf(element), /dialog\.description/)
   assert.match(textOf(element), /\/b\/repo/)
@@ -4436,6 +4438,7 @@ test('ProjectFilesModal renders an active turn review as the diff view tree', ()
   assert.equal(findNodes(element, (node) => node.type === T.ChangeReviewPanel).length, 0)
   assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-editor').length, 0)
   assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-explorer').length, 1)
+  assert.equal(findNodes(element, (node) => node.props && node.props['data-window-drag-exclude'] === '').length, 2)
 })
 
 test('splitReviewHunkRows aligns deletions with additions beside context lines', () => {
@@ -4696,3 +4699,4 @@ test('GitDiffTree groups nested paths into folders with counts and collapses the
   src.props.onClick()
   assert.deepEqual(toggled, ['src'])
 })
+

@@ -4073,6 +4073,7 @@ window.__ModuleLoader__.load({
         h('div', {
           key: 'overlay',
           className: 'dsh-cpa-root',
+          'data-window-drag-exclude': '',
           onMouseDown: (event) => {
             if (event.target === event.currentTarget && current.busy !== true) cancel()
           },
@@ -4081,6 +4082,7 @@ window.__ModuleLoader__.load({
           h('div', {
             key: 'dialog',
             className: 'dsh-cpa-dialog',
+            'data-window-drag-exclude': '',
             role: 'dialog',
             'aria-modal': 'true',
             'aria-labelledby': 'dsh-cpa-dialog-title',
@@ -4170,6 +4172,7 @@ window.__ModuleLoader__.load({
         h('div', {
           key: 'overlay',
           className: 'dsh-cpa-root',
+          'data-window-drag-exclude': '',
           onMouseDown: (event) => {
             if (event.target === event.currentTarget && !busy) manager.closeManage()
           },
@@ -4178,6 +4181,7 @@ window.__ModuleLoader__.load({
           h('div', {
             key: 'dialog',
             className: 'dsh-cpa-dialog',
+            'data-window-drag-exclude': '',
             role: 'dialog',
             'aria-modal': 'true',
             'aria-labelledby': 'dsh-cpa-suppressed-title',
@@ -5505,6 +5509,7 @@ window.__ModuleLoader__.load({
         h('div', {
           key: 'overlay',
           className: 'dsh-cpa-ide-root',
+          'data-window-drag-exclude': '',
           onMouseDown: (event) => {
             if (event.target === event.currentTarget && typeof close === 'function') close()
           },
@@ -5513,6 +5518,7 @@ window.__ModuleLoader__.load({
           h('div', {
             key: 'dialog',
             className: 'dsh-cpa-ide-dialog',
+            'data-window-drag-exclude': '',
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': t('files.title'),

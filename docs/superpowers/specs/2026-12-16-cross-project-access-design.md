@@ -511,3 +511,11 @@ docs/superpowers/specs/2026-12-16-cross-project-access-design.md
   - `devDependencies` 包含 `mermaid` 和 `esbuild`，用于生成提交到仓库的 `client.mermaid.js`；`files` 包含 `client.mermaid.js`；`scripts.build:mermaid` 指向 `scripts/build-mermaid.mjs`；运行时不在浏览器加载网络资源。
 - 仓库根 README 与 README.zh 的插件列表增加本插件条目。
 - `test/package.test.js` 需要同步断言新增的 `dsh.client.inject` 包名（包括 `@deepseek-ai/dsh-api-terminal-controller`、`@deepseek-ai/dsh-client-ui-sidebar-terminal`、`@deepseek-ai/dsh-client-ui-theme`、`@deepseek-ai/dsh-client-shortcuts`）、Mermaid 发布文件和构建脚本，以及 `package.json` 的 `files` 列表。
+
+
+## DSH 版本与客户端兼容性
+
+- `engines.dsh` 覆盖已发布的 DSH 0.2.x 与 0.3.x（`>=0.2.0-rc.1` 到 `<0.4.0`，按预发布系列分段）。`dsh.client.inject` 只列 0.2.0 起均存在的客户端包，不依赖 0.2.3-alpha.1 才引入的 `@deepseek-ai/dsh-client-ui-session-panel`；会话面板槽位通过 `ctx.slots.inject(...)` 按存在性注册。
+- 客户端继续使用 `platform: "web"`，同时覆盖浏览器 Web 与内嵌 Web UI 的 Desktop；`RegistrationOverlay`、`SuppressionOverlay` 和项目文件弹窗根节点/对话框声明 `data-window-drag-exclude`，适配 macOS Desktop 的窗口拖动区域规则。
+- 对 Forge `remote.forgePanel`、终端服务、配置表单、设置、快捷键、主题等可选能力使用 `ctx.inject` / `ctx.get` 运行时探测，缺失时隐藏对应入口或显示本地化不可用状态，不阻断插件激活。
+- 客户端模块只从共享模块表 `require('react')`，不依赖 React 19 专属 API，兼容 0.2.x 的 React 18 与 0.3.x 的 React 19。

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { runInNewContext } from 'node:vm'
 
 const root = new URL('../', import.meta.url)
 const readText = (name) => readFile(new URL(name, root), 'utf8')
@@ -14,7 +15,11 @@ test('package manifest declares the bundle, client entry, and schema dependencie
   assert.equal(pkg.exports['./client'], './client.js')
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json')
   assert.equal(pkg.exports['./icon'], './icon.svg')
-  assert.equal(pkg.engines.dsh, '^0.3.0-rc.2')
+  assert.equal(
+    pkg.engines.dsh,
+    '>=0.2.0-rc.1 <0.2.1 || >=0.2.1-alpha.1 <0.2.2 || >=0.2.2-alpha.2 <0.2.3 '
+      + '|| >=0.2.3-alpha.1 <0.3.0 || >=0.3.0-alpha.1 <0.4.0',
+  )
   assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], '3.20.0')
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.scripts['build:mermaid'], 'node scripts/build-mermaid.mjs')
@@ -30,7 +35,6 @@ test('package manifest declares the bundle, client entry, and schema dependencie
     '@deepseek-ai/dsh-api-workspace-controller',
     '@deepseek-ai/dsh-api-workspace-files',
     '@deepseek-ai/dsh-client-ui-layout',
-    '@deepseek-ai/dsh-client-ui-session-panel',
     '@deepseek-ai/dsh-client-ui-settings',
     '@deepseek-ai/dsh-client-ui-sidebar-files',
     '@deepseek-ai/dsh-client-ui-sidebar-right',
@@ -41,6 +45,7 @@ test('package manifest declares the bundle, client entry, and schema dependencie
   ]) {
     assert.ok(pkg.dsh.client.inject.includes(name), `missing client inject ${name}`)
   }
+  assert.ok(!pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-session-panel'))
   for (const name of [
     'index.js',
     'client.js',
@@ -91,7 +96,7 @@ test('Mermaid chunk registers the lazy renderer without network loading', async 
   const source = await readText('client.mermaid.js')
   let registration = null
   const fakeWindow = { __ModuleLoader__: { load(value) { registration = value } } }
-  new Function('window', source)(fakeWindow)
+  runInNewContext(source, { window: fakeWindow })
   assert.ok(registration)
   assert.equal(registration.id, '@eomecon/dsh-cross-project-access')
   assert.equal(registration.chunk, 'client.mermaid.js')

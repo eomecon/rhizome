@@ -20,6 +20,21 @@ npm config set //npm.pkg.github.com/:_authToken <GITHUB_TOKEN>
 dsh plugin --profile web add @eomecon/dsh-cross-project-access
 ```
 
+## Compatibility
+
+- DSH versions: published `0.2.x` and `0.3.x` releases, from `0.2.0-rc.1` through
+  the `0.3.x` line. The current `0.3.0-rc.2` installation is verified; on
+  `0.2.x`, optional client services and slots are feature-detected and degrade
+  gracefully.
+- Clients: browser Web and Desktop (which embeds the same Web UI). The client
+  manifest stays `platform: "web"`; overlays declare
+  `data-window-drag-exclude` so controls remain clickable in macOS Desktop.
+- Optional features degrade instead of blocking activation: the Git changes
+  view requires the Forge `remote.forgePanel` service, the terminal view
+  requires the terminal service/package, and Environment rows require the
+  session panel slots. When a capability is missing, its entry is hidden or
+  shows a localized unavailable state.
+
 ## Usage
 
 Open a Session and show its Session panel. Rows under **Environment** appear
