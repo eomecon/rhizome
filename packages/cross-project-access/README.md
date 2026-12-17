@@ -180,7 +180,7 @@ instead of files.
   unchanged.
 - The dialog change review is a simplified read-only diff viewer. It reads the
   turn's change summary and comparison routes, shows side-by-side old/new diff
-  columns with line numbers, and does not offer the right Sidebar review's
+  columns with line numbers and a Wrap toggle, and does not offer the right Sidebar review's
   native open, review comments, or local workspace changes (only conversation
   file links and turn change reviews are redirected). Other non-file resources keep
   their existing Sidebar behavior.

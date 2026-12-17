@@ -4256,6 +4256,11 @@ test('change review manager loads summary and diff, switches files, reloads, and
   await waitFor(() => manager.store.get().diffStatus === 'ready')
   assert.equal(manager.store.get().status, 'ready')
   assert.equal(manager.store.get().summary.files.length, 2)
+  assert.equal(manager.store.get().wrap, true)
+  manager.toggleWrap()
+  assert.equal(manager.store.get().wrap, false)
+  manager.toggleWrap()
+  assert.equal(manager.store.get().wrap, true)
   assert.equal(calls[0], 'api/changes.summary?sessionId=s1&seq=5')
   assert.equal(calls[1], 'api/changes.diff?sessionId=s1&seq=5&index=0')
   manager.select(1)
@@ -4267,6 +4272,7 @@ test('change review manager loads summary and diff, switches files, reloads, and
   assert.equal(calls[calls.length - 2], 'api/changes.summary?sessionId=s1&seq=5')
   manager.close()
   assert.equal(manager.store.get().status, 'idle')
+  assert.equal(manager.store.get().wrap, true)
   fail = true
   manager.open('s1', 5, 2, 0)
   await waitFor(() => manager.store.get().status === 'error')
@@ -4278,7 +4284,7 @@ test('ChangeReviewPanel renders loading, error, binary, oversized, and unified d
   const base = {
     sessionId: 's1', seq: 5, turn: 2, index: 0,
     summary: { files: [{ path: 'a.js', display: 'a.js' }, { path: 'b.js', display: 'b.js' }] },
-    status: 'ready', diffStatus: 'ready',
+    status: 'ready', diffStatus: 'ready', wrap: true,
     diff: {
       kind: 'text', path: 'a.js', display: 'a.js',
       hunks: [{ oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: [' context', '-old', '+new'] }],
@@ -4294,6 +4300,13 @@ test('ChangeReviewPanel renders loading, error, binary, oversized, and unified d
   assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-split-cell dsh-cpa-diff-del').length, 1)
   assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-split-cell dsh-cpa-diff-add').length, 1)
   assert.match(textOf(element), /new/)
+  const wrapButton = findNodes(element, (node) => node.type === 'button' && node.props['aria-label'] === 'files.reviewWrap')[0]
+  assert.ok(wrapButton)
+  assert.equal(wrapButton.props['aria-pressed'], true)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-review-body dsh-cpa-review-wrap').length, 1)
+  const unwrapped = T.ChangeReviewPanel({ state: { ...base, wrap: false }, t: tf })
+  assert.equal(findNodes(unwrapped, (node) => node.props && node.props.className === 'dsh-cpa-review-body dsh-cpa-review-wrap').length, 0)
+  assert.equal(findNodes(unwrapped, (node) => node.type === 'button' && node.props['aria-label'] === 'files.reviewWrap')[0].props['aria-pressed'], false)
   const loading = T.ChangeReviewPanel({ state: { ...base, status: 'loading' }, t: tf })
   assert.match(textOf(loading), /files.reviewLoading/)
   const error = T.ChangeReviewPanel({ state: { ...base, diffStatus: 'error' }, t: tf })
@@ -4375,7 +4388,7 @@ test('sidebarRight.openResource opens chat file links and change reviews in the 
 
 test('ProjectFilesModal renders an active change review instead of the file editor', () => {
   const review = {
-    sessionId: 's1', seq: 5, turn: 2, index: 0, status: 'ready', diffStatus: 'ready',
+    sessionId: 's1', seq: 5, turn: 2, index: 0, status: 'ready', diffStatus: 'ready', wrap: true,
     summary: { files: [{ path: 'a.js', display: 'a.js' }] },
     diff: { kind: 'text', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }] },
   }
@@ -4388,6 +4401,7 @@ test('ProjectFilesModal renders an active change review instead of the file edit
     useChangeReview: (selector) => selector(review),
     closeChangeReview() {},
     selectChangeReviewIndex() {},
+    toggleChangeReviewWrap() {},
     t: tf,
     openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, openFile() {}, closeFile() {},
     setActiveFile() {}, loadMoreFile() {}, reloadFile() {}, setWrap() {}, setMarkdownSource() {},

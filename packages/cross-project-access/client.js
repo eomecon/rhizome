@@ -93,6 +93,7 @@ window.__ModuleLoader__.load({
       'files.reviewBack': '返回文件',
       'files.reviewOld': '旧',
       'files.reviewNew': '新',
+      'files.reviewWrap': '换行',
     }
 
     const en = {
@@ -171,6 +172,7 @@ window.__ModuleLoader__.load({
       'files.reviewBack': 'Back to files',
       'files.reviewOld': 'Old',
       'files.reviewNew': 'New',
+      'files.reviewWrap': 'Wrap',
     }
 
     const CSS = `
@@ -892,6 +894,19 @@ window.__ModuleLoader__.load({
   overflow-x: auto;
 }
 .dsh-cpa-diff-empty { background: var(--dsw-alias-bg-layer-1); }
+.dsh-cpa-review-wrap .dsh-cpa-diff-split-row {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.dsh-cpa-review-wrap .dsh-cpa-diff-split-cell {
+  align-items: flex-start;
+  overflow: visible;
+}
+.dsh-cpa-review-wrap .dsh-cpa-diff-split-cell .dsh-cpa-diff-text {
+  overflow-x: visible;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .dsh-cpa-sr-only {
   position: absolute;
   width: 1px;
@@ -2400,6 +2415,7 @@ window.__ModuleLoader__.load({
         status: 'idle',
         diff: null,
         diffStatus: 'idle',
+        wrap: true,
       })
       let controller = null
       let generation = 0
@@ -2515,13 +2531,18 @@ window.__ModuleLoader__.load({
         open(state.sessionId, state.seq, state.turn, state.index)
       }
 
+      function toggleWrap() {
+        if (disposed) return
+        update({ wrap: store.get().wrap !== true })
+      }
+
       function close() {
         if (disposed) return
         abort()
         generation += 1
         update({
           sessionId: null, seq: null, turn: null, index: 0,
-          summary: null, status: 'idle', diff: null, diffStatus: 'idle',
+          summary: null, status: 'idle', diff: null, diffStatus: 'idle', wrap: true,
         })
       }
 
@@ -2532,7 +2553,7 @@ window.__ModuleLoader__.load({
         disposed = true
       }
 
-      return { store, open, select, reload, close, dispose }
+      return { store, open, select, reload, toggleWrap, close, dispose }
     }
 
     function createProjectFileViewerManager(options = {}) {
@@ -4529,7 +4550,7 @@ window.__ModuleLoader__.load({
     }
 
     function ChangeReviewPanel(props) {
-      const { state, t, onSelect, onClose } = props
+      const { state, t, onSelect, onClose, onToggleWrap } = props
       if (!state || state.status === 'idle') return null
       const text = typeof t === 'function' ? t : (key) => key
       const summary = state.summary
@@ -4553,6 +4574,14 @@ window.__ModuleLoader__.load({
           : current && (current.display || current.path)
             ? h('span', { className: 'dsh-cpa-review-title' }, current.display || current.path)
             : null,
+        h('button', {
+          type: 'button',
+          className: 'dsh-cpa-ide-tool' + (state.wrap === true ? ' dsh-cpa-ide-tool-active' : ''),
+          'aria-pressed': state.wrap === true,
+          'aria-label': text('files.reviewWrap'),
+          title: text('files.reviewWrap'),
+          onClick: () => { if (typeof onToggleWrap === 'function') onToggleWrap() },
+        }, text('files.reviewWrap')),
         h('button', {
           type: 'button',
           className: 'dsh-cpa-ide-tool',
@@ -4610,7 +4639,9 @@ window.__ModuleLoader__.load({
             }, cell('left', 'left'), cell('right', 'right')))
           }
         }
-        body = h('div', { className: 'dsh-cpa-review-body' }, ...rows)
+        body = h('div', {
+          className: 'dsh-cpa-review-body' + (state.wrap === true ? ' dsh-cpa-review-wrap' : ''),
+        }, ...rows)
       } else {
         body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
           text('files.reviewError'))
@@ -4709,6 +4740,7 @@ window.__ModuleLoader__.load({
         useChangeReview,
         closeChangeReview,
         selectChangeReviewIndex,
+        toggleChangeReviewWrap,
       } = props
       const sessionId = state.sessionId
       const snapshot = typeof useProjects === 'function' ? useProjects(sessionId, (value) => value) : {}
@@ -5036,6 +5068,7 @@ window.__ModuleLoader__.load({
                       t,
                       onSelect: selectChangeReviewIndex,
                       onClose: closeChangeReview,
+                      onToggleWrap: toggleChangeReviewWrap,
                     }))
                   : null,
                 view === 'files' && !reviewActive && tabs.length > 0
@@ -5888,6 +5921,7 @@ window.__ModuleLoader__.load({
               useChangeReview: (selector) => useStore(changeReviewManager.store, selector),
               closeChangeReview: () => changeReviewManager.close(),
               selectChangeReviewIndex: (index) => changeReviewManager.select(index),
+              toggleChangeReviewWrap: () => changeReviewManager.toggleWrap(),
               setTerminalActive: (sessionId) => terminalCoordinator.setActive(sessionId),
               closeTerminal: () => terminalCoordinator.close(),
               restartTerminal: () => terminalCoordinator.restart(),
