@@ -4027,6 +4027,93 @@ test('Ctrl+Backquote opens the modal terminal view, reuses the single terminal, 
   }
 })
 
+test('clicking a workspace tree file opens the project files modal at that file', async () => {
+  const doc = installDocument()
+  const fixture = makeApplyContext({
+    provideOverlay: true,
+    provideSidebar: true,
+    provideFilesRemote: true,
+    provideTerminal: true,
+    provideTheme: true,
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
+    assert.ok(modalReg)
+    const face = modalReg.definition.inject()
+    await waitFor(() => face.useFilesTransport((value) => value).status === 'ready')
+    const handler = doc.listeners.find((entry) => entry.type === 'click' && entry.capture === true)
+    assert.ok(handler)
+    const navigator = {
+      getAttribute(name) { return name === 'data-files-root' ? '/a/proj' : null },
+    }
+    const row = {
+      getAttribute(name) { return name === 'data-files-path' ? '/a/proj/src/a.txt' : null },
+      closest(selector) { return selector === '[data-files-navigator]' ? navigator : null },
+    }
+    const target = {
+      closest(selector) {
+        if (selector === '.dsh-cpa-ide-root') return null
+        if (selector === '[data-files-entry="file"][data-files-path]') return row
+        return null
+      },
+    }
+    const event = {
+      target, button: 0, defaultPrevented: false, stopped: false,
+      preventDefault() { event.defaultPrevented = true },
+      stopPropagation() { event.stopped = true },
+    }
+    handler.listener(event)
+    assert.equal(event.defaultPrevented, true)
+    assert.equal(event.stopped, true)
+    const modal = face.useModal((value) => value)
+    assert.equal(modal.open, true)
+    assert.equal(modal.sessionId, 's1')
+    assert.equal(modal.root, '/a/proj')
+    assert.equal(modal.title, 'Proj')
+    assert.equal(modal.view, 'files')
+    const viewer = face.useViewer('s1', (value) => value)
+    assert.deepEqual(viewer.tabs, ['/a/proj/src/a.txt'])
+    assert.equal(viewer.activePath, '/a/proj/src/a.txt')
+    assert.equal(viewer.files['/a/proj/src/a.txt'].name, 'a.txt')
+  } finally {
+    doc.restore()
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+  }
+})
+
+test('workspaceTreeFileClick ignores modal trees and non-file rows', () => {
+  const makeTarget = ({ modal = false, row = true, navigator = true, path = '/a/proj/a.txt' } = {}) => {
+    const nav = {
+      getAttribute(name) { return name === 'data-files-root' ? '/a/proj' : null },
+    }
+    const rowNode = row
+      ? {
+        getAttribute(name) { return name === 'data-files-path' ? path : null },
+        closest(selector) { return selector === '[data-files-navigator]' ? (navigator ? nav : null) : null },
+      }
+      : null
+    return {
+      target: {
+        closest(selector) {
+          if (selector === '.dsh-cpa-ide-root') return modal ? {} : null
+          if (selector === '[data-files-entry="file"][data-files-path]') return rowNode
+          return null
+        },
+      },
+    }
+  }
+  assert.deepEqual(T.workspaceTreeFileClick(makeTarget()), { path: '/a/proj/a.txt', root: '/a/proj' })
+  assert.equal(T.workspaceTreeFileClick(makeTarget({ modal: true })), null)
+  assert.equal(T.workspaceTreeFileClick(makeTarget({ row: false })), null)
+  assert.equal(T.workspaceTreeFileClick(makeTarget({ navigator: false })), null)
+  assert.equal(T.workspaceTreeFileClick(makeTarget({ path: '' })), null)
+  assert.equal(T.workspaceTreeFileClick(null), null)
+})
+
 test('ProjectFilesModal unmount keeps the terminal process alive and only clears active focus', () => {
   const doc = installDocument()
   const captured = captureEffects()

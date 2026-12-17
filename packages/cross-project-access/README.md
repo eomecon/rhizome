@@ -68,6 +68,11 @@ Session's current workspace root. All three open a large IDE-style **Project
 files** dialog over the app, without creating a Session or changing the
 Session's workspace, working directory, or permissions.
 
+Clicking a file row in the built-in workspace file tree (the Files page or the
+navigator beside a preview) opens that file in the dialog instead of opening
+or activating a right Sidebar preview. File links elsewhere, including chat,
+keep opening in the right Sidebar.
+
 Press **Ctrl+B** then **P** (Windows/Linux) or **Cmd+B** then **P** (macOS), like
 a tmux prefix chord, to open the dialog for the current workspace. The prefix
 waits up to 1.2 seconds for the following key; pressing another key cancels it.

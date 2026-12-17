@@ -1449,6 +1449,26 @@ window.__ModuleLoader__.load({
       return event.altKey !== true
     }
 
+    function workspaceTreeFileClick(event) {
+      if (!event || event.defaultPrevented === true) return null
+      if (event.button !== undefined && event.button !== 0) return null
+      const target = event.target
+      if (!target || typeof target.closest !== 'function') return null
+      try {
+        if (target.closest('.dsh-cpa-ide-root') !== null) return null
+        const row = target.closest('[data-files-entry="file"][data-files-path]')
+        if (row === null || row === undefined) return null
+        const navigator = row.closest('[data-files-navigator]')
+        if (navigator === null || navigator === undefined) return null
+        const path = typeof row.getAttribute === 'function' ? row.getAttribute('data-files-path') : null
+        if (typeof path !== 'string' || path === '') return null
+        const root = typeof navigator.getAttribute === 'function' ? navigator.getAttribute('data-files-root') : null
+        return { path, root: typeof root === 'string' ? root : '' }
+      } catch {
+        return null
+      }
+    }
+
     function isTerminalNewShortcut(event) {
       if (!event || event.defaultPrevented === true || event.isComposing === true) return false
       if (event.repeat === true) return false
@@ -4692,6 +4712,7 @@ window.__ModuleLoader__.load({
       sessionFileAddress,
       isWorkspaceFilesPrefix,
       isWorkspaceFilesCommand,
+      workspaceTreeFileClick,
       isTerminalNewShortcut,
       isTerminalKeyTarget,
       collectShortcutTargets,
@@ -4981,6 +5002,26 @@ window.__ModuleLoader__.load({
           if (typeof sessionId !== 'string' || sessionId === '') return false
           return openSessionWorkspace(sessionId)
         }
+        const openWorkspaceFileInModal = (pathValue, rootValue) => {
+          const sidebarRight = sidebarRightOf()
+          const mounted = sidebarRight && sidebarRight.mounted
+            && typeof sidebarRight.mounted.getSnapshot === 'function'
+            ? sidebarRight.mounted.getSnapshot()
+            : undefined
+          const current = modalStore.get()
+          const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
+          if (typeof sessionId !== 'string' || sessionId === '') return false
+          const path = treePath(typeof pathValue === 'string' ? pathValue : '')
+          if (path === '') return false
+          const info = sessionRootInfo(sessionId)
+          let root = treePath(typeof rootValue === 'string' ? rootValue : '')
+          if (root === '' && info !== null) root = info.root
+          if (root === '' || !isWithin(root, path)) return false
+          const title = info !== null && pathKey(info.root) === pathKey(root) ? info.title : baseName(root)
+          if (!openProjectFiles(sessionId, root, title)) return false
+          viewerManager.openFile(sessionId, path, baseName(path))
+          return true
+        }
         const openTerminalForCurrentSession = () => {
           const current = modalStore.get()
           const sidebarRight = sidebarRightOf()
@@ -5108,12 +5149,27 @@ window.__ModuleLoader__.load({
               }, 1200)
             }
           }
-          for (const target of targets) target.addEventListener('keydown', onKeyDown, true)
+          const onClick = (event) => {
+            const file = workspaceTreeFileClick(event)
+            if (file === null) return
+            if (!openWorkspaceFileInModal(file.path, file.root)) return
+            if (typeof event.preventDefault === 'function') event.preventDefault()
+            if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          }
+          for (const target of targets) {
+            target.addEventListener('keydown', onKeyDown, true)
+            target.addEventListener('click', onClick, true)
+          }
           return () => {
             clearPending()
             for (const target of targets) {
               try {
                 target.removeEventListener('keydown', onKeyDown, true)
+              } catch {
+                // The target went away with its frame.
+              }
+              try {
+                target.removeEventListener('click', onClick, true)
               } catch {
                 // The target went away with its frame.
               }
