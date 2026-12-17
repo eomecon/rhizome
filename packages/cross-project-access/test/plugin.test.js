@@ -2105,6 +2105,16 @@ function makeApplyContext(options = {}) {
       if (provideTerminal && Array.isArray(services) && services.includes('webTerminals')) {
         callback({ ...ctx, webTerminals: fakeWebTerminals })
       }
+      if (Array.isArray(services) && services.includes('remote.forgePanel')) {
+        const panel = (ctx.remote && ctx.remote.forgePanel) || remotes['remote.forgePanel']
+        if (panel) {
+          callback({
+            ...ctx,
+            remote: { ...ctx.remote, forgePanel: panel },
+            get(name) { return name === 'remote.forgePanel' ? panel : remotes[name] },
+          })
+        }
+      }
       return () => {}
     },
     on(name, listener) {
@@ -4474,6 +4484,7 @@ test('git diff manager loads local changes, selects files, toggles wrap/tree, re
   manager.load('s1')
   await waitFor(() => manager.store.get().status === 'error')
   assert.equal(manager.store.get().files.length, 0)
+  assert.equal(manager.store.get().error, 'git unavailable')
   manager.dispose()
 })
 
@@ -4497,6 +4508,12 @@ test('GitDiffPanel renders loading, error, empty, binary, and two-column diff st
   assert.match(textOf(loading), /files.diffLoading/)
   const error = T.GitDiffPanel({ state: { ...base, status: 'error' }, t: tf })
   assert.match(textOf(error), /files.diffError/)
+  const notRepo = T.GitDiffPanel({ state: { ...base, status: 'error', error: 'forgePanel/not-a-checkout' }, t: tf })
+  assert.match(textOf(notRepo), /files.diffNotRepo/)
+  const tooLarge = T.GitDiffPanel({ state: { ...base, status: 'error', error: 'forgePanel/diff-too-large' }, t: tf })
+  assert.match(textOf(tooLarge), /files.diffTooLarge/)
+  const unavailable = T.GitDiffPanel({ state: { ...base, status: 'error', error: 'git-diff-unavailable' }, t: tf })
+  assert.match(textOf(unavailable), /files.diffUnavailable/)
   const empty = T.GitDiffPanel({ state: { ...base, files: [], selectedPath: null }, t: tf })
   assert.match(textOf(empty), /files.diffEmpty/)
   const binary = T.GitDiffPanel({

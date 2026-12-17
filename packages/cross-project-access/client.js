@@ -97,6 +97,9 @@ window.__ModuleLoader__.load({
       'files.gitDiff': 'Git 改动',
       'files.diffLoading': '正在读取 Git 改动…',
       'files.diffError': '无法读取 Git 改动。',
+      'files.diffNotRepo': '当前工作区不是 Git 仓库。',
+      'files.diffTooLarge': 'Git 改动过大，无法显示。',
+      'files.diffUnavailable': 'Git 改动服务不可用，请确认 DSH Forge 已启用。',
       'files.diffEmpty': '当前没有 Git 改动。',
       'files.diffTree': '改动的文件',
       'files.diffToggleTree': '切换改动文件树',
@@ -182,6 +185,9 @@ window.__ModuleLoader__.load({
       'files.gitDiff': 'Git changes',
       'files.diffLoading': 'Loading Git changes…',
       'files.diffError': 'Could not load Git changes.',
+      'files.diffNotRepo': 'The current workspace is not a Git repository.',
+      'files.diffTooLarge': 'Git changes are too large to display.',
+      'files.diffUnavailable': 'Git changes are unavailable; make sure DSH Forge is enabled.',
       'files.diffEmpty': 'No Git changes.',
       'files.diffTree': 'Changed files',
       'files.diffToggleTree': 'Toggle changed files tree',
@@ -2488,6 +2494,7 @@ window.__ModuleLoader__.load({
         selectedPath: null,
         wrap: true,
         treeVisible: true,
+        error: null,
       })
       let controller = null
       let generation = 0
@@ -2521,6 +2528,7 @@ window.__ModuleLoader__.load({
           files: [],
           omitted: 0,
           selectedPath: previous,
+          error: null,
         })
         const signal = active ? active.signal : undefined
         void (async () => {
@@ -2542,9 +2550,15 @@ window.__ModuleLoader__.load({
               omitted: typeof result.omitted === 'number' ? result.omitted : 0,
               selectedPath: selected,
             })
-          } catch {
+          } catch (error) {
             if (disposed || gen !== generation) return
-            update({ status: 'error', files: [], omitted: 0, selectedPath: null })
+            update({
+              status: 'error',
+              files: [],
+              omitted: 0,
+              selectedPath: null,
+              error: error && typeof error.message === 'string' ? error.message : 'git-diff-failed',
+            })
           }
         })()
       }
@@ -2578,7 +2592,7 @@ window.__ModuleLoader__.load({
         generation += 1
         update({
           sessionId: null, status: 'idle', files: [], omitted: 0,
-          selectedPath: null, wrap: true, treeVisible: true,
+          selectedPath: null, wrap: true, treeVisible: true, error: null,
         })
       }
 
@@ -4860,6 +4874,14 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dsh-cpa-review', 'data-cpa-review': '' }, header, body)
     }
 
+    function gitDiffErrorText(state, text) {
+      const code = state && typeof state.error === 'string' ? state.error : ''
+      if (code === 'forgePanel/not-a-checkout') return text('files.diffNotRepo')
+      if (code === 'forgePanel/diff-too-large') return text('files.diffTooLarge')
+      if (code === 'git-diff-unavailable') return text('files.diffUnavailable')
+      return text('files.diffError')
+    }
+
     function GitDiffPanel(props) {
       const { state, t, onToggleWrap, onToggleTree } = props
       if (!state || state.sessionId === null) return null
@@ -4890,7 +4912,7 @@ window.__ModuleLoader__.load({
         body = h('div', { className: 'dsh-cpa-review-status', role: 'status' }, text('files.diffLoading'))
       } else if (state.status === 'error') {
         body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
-          text('files.diffError'))
+          gitDiffErrorText(state, text))
       } else if (files.length === 0) {
         body = h('div', { className: 'dsh-cpa-review-status' }, text('files.diffEmpty'))
       } else if (current === null) {
@@ -4918,7 +4940,7 @@ window.__ModuleLoader__.load({
       }
       if (state.status === 'error') {
         return h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
-          text('files.diffError'))
+          gitDiffErrorText(state, text))
       }
       if (files.length === 0) {
         return h('div', { className: 'dsh-cpa-review-status' }, text('files.diffEmpty'))
@@ -5685,13 +5707,40 @@ window.__ModuleLoader__.load({
           },
         })
         ctx.effect(() => () => { changeReviewManager.dispose() }, 'cross-project-access.change-review')
+        let forgePanelService = null
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['remote.forgePanel'], (scope) => {
+            const bind = () => {
+              let service = null
+              try {
+                if (scope && typeof scope.get === 'function') service = scope.get('remote.forgePanel')
+                if (!service && scope && scope.remote && scope.remote.forgePanel) service = scope.remote.forgePanel
+              } catch {
+                service = null
+              }
+              forgePanelService = service || null
+              return () => {
+                if (forgePanelService === service) forgePanelService = null
+              }
+            }
+            if (scope && typeof scope.effect === 'function') {
+              scope.effect(bind, 'cross-project-access.forge-panel')
+            } else {
+              bind()
+            }
+          })
+        }
         const gitDiffManager = createGitDiffManager({
           loadDiff: async (sessionId, signal) => {
             const direct = ctx.remote && ctx.remote.forgePanel
               && typeof ctx.remote.forgePanel.localDiff === 'function'
               ? ctx.remote.forgePanel
               : undefined
-            const panel = direct || (typeof ctx.get === 'function' ? ctx.get('remote.forgePanel') : undefined)
+            let lookedUp = null
+            if (typeof ctx.get === 'function') {
+              try { lookedUp = ctx.get('remote.forgePanel') } catch { lookedUp = null }
+            }
+            const panel = forgePanelService || direct || lookedUp
             if (!panel || typeof panel.localDiff !== 'function') throw new Error('git-diff-unavailable')
             const result = await panel.localDiff(sessionId, { kind: 'uncommitted' }, signal)
             if (result && typeof result === 'object' && 'ok' in result) {
