@@ -4432,3 +4432,187 @@ test('splitReviewHunkRows aligns deletions with additions beside context lines',
     right: null,
   })
 })
+
+test('git diff manager loads local changes, selects files, toggles wrap/tree, reloads, and reports errors', async () => {
+  const calls = []
+  let fail = false
+  const manager = T.createGitDiffManager({
+    loadDiff: async (sessionId, signal) => {
+      calls.push({ sessionId, aborted: signal ? false : true })
+      if (fail) throw new Error('git unavailable')
+      return {
+        base: 'HEAD', omitted: 0,
+        files: [
+          { path: 'src/a.js', status: 'modified', additions: 2, deletions: 1, binary: false, untracked: false, oversized: false, hunks: [] },
+          { path: 'src/b.js', status: 'added', additions: 3, deletions: 0, binary: false, untracked: true, oversized: false, hunks: [] },
+        ],
+      }
+    },
+  })
+  manager.load('s1')
+  await waitFor(() => manager.store.get().status === 'ready')
+  assert.equal(manager.store.get().selectedPath, 'src/a.js')
+  assert.equal(manager.store.get().files.length, 2)
+  assert.equal(calls[0].sessionId, 's1')
+  manager.select('src/b.js')
+  assert.equal(manager.store.get().selectedPath, 'src/b.js')
+  manager.toggleWrap()
+  assert.equal(manager.store.get().wrap, false)
+  manager.toggleTree()
+  assert.equal(manager.store.get().treeVisible, false)
+  manager.toggleTree()
+  assert.equal(manager.store.get().treeVisible, true)
+  manager.reload()
+  await waitFor(() => manager.store.get().status === 'ready')
+  assert.equal(calls.length, 2)
+  assert.equal(manager.store.get().selectedPath, 'src/b.js')
+  manager.clear()
+  assert.equal(manager.store.get().status, 'idle')
+  assert.equal(manager.store.get().wrap, true)
+  assert.equal(manager.store.get().treeVisible, true)
+  fail = true
+  manager.load('s1')
+  await waitFor(() => manager.store.get().status === 'error')
+  assert.equal(manager.store.get().files.length, 0)
+  manager.dispose()
+})
+
+test('GitDiffPanel renders loading, error, empty, binary, and two-column diff states', () => {
+  const base = {
+    sessionId: 's1', status: 'ready', omitted: 0, selectedPath: 'a.js', wrap: true, treeVisible: true,
+    files: [{
+      path: 'a.js', status: 'modified', additions: 1, deletions: 1, binary: false, untracked: false, oversized: false,
+      hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
+    }],
+  }
+  const element = T.GitDiffPanel({ state: base, t: tf, onToggleWrap() {}, onToggleTree() {} })
+  assert.equal(findNodes(element, (node) => node.props && node.props['data-cpa-git-diff'] !== undefined).length, 1)
+  assert.match(textOf(element), /a\.js/)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-split-row').length, 1)
+  const wrapButton = findNodes(element, (node) => node.type === 'button' && node.props['aria-label'] === 'files.reviewWrap')[0]
+  assert.equal(wrapButton.props['aria-pressed'], true)
+  const treeButton = findNodes(element, (node) => node.type === 'button' && node.props['aria-label'] === 'files.diffToggleTree')[0]
+  assert.equal(treeButton.props['aria-pressed'], true)
+  const loading = T.GitDiffPanel({ state: { ...base, status: 'loading' }, t: tf })
+  assert.match(textOf(loading), /files.diffLoading/)
+  const error = T.GitDiffPanel({ state: { ...base, status: 'error' }, t: tf })
+  assert.match(textOf(error), /files.diffError/)
+  const empty = T.GitDiffPanel({ state: { ...base, files: [], selectedPath: null }, t: tf })
+  assert.match(textOf(empty), /files.diffEmpty/)
+  const binary = T.GitDiffPanel({
+    state: { ...base, files: [{ ...base.files[0], binary: true, hunks: [] }] }, t: tf,
+  })
+  assert.match(textOf(binary), /files.reviewBinary/)
+  const unwrapped = T.GitDiffPanel({ state: { ...base, wrap: false }, t: tf })
+  assert.equal(findNodes(unwrapped, (node) => node.props && node.props.className === 'dsh-cpa-review-body dsh-cpa-review-wrap').length, 0)
+})
+
+test('GitDiffTree lists changed files with statuses, counts, and selection', () => {
+  const selected = []
+  const state = {
+    sessionId: 's1', status: 'ready', omitted: 0, selectedPath: 'src/a.js', wrap: true, treeVisible: true,
+    files: [
+      { path: 'src/a.js', status: 'modified', additions: 2, deletions: 1, binary: false, untracked: false, hunks: [] },
+      { path: 'src/b.js', status: 'added', additions: 3, deletions: 0, binary: false, untracked: true, hunks: [] },
+      { path: 'src/c.js', status: 'deleted', additions: 0, deletions: 4, binary: false, untracked: false, hunks: [] },
+      { path: 'src/bin.dat', status: 'modified', additions: 0, deletions: 0, binary: true, untracked: false, hunks: [] },
+    ],
+  }
+  const element = T.GitDiffTree({ state, t: tf, onSelect: (path) => selected.push(path) })
+  assert.equal(findNodes(element, (node) => node.props && node.props.role === 'treeitem').length, 4)
+  assert.match(textOf(element), /\+2/)
+  assert.match(textOf(element), /−1/)
+  assert.match(textOf(element), /bin/)
+  assert.equal(findNodes(element, (node) => node.props && node.props['aria-selected'] === true).length, 1)
+  const buttons = findNodes(element, (node) => node.type === 'button')
+  buttons[1].props.onClick()
+  assert.deepEqual(selected, ['src/b.js'])
+  const loading = T.GitDiffTree({ state: { ...state, status: 'loading' }, t: tf })
+  assert.match(textOf(loading), /files.diffLoading/)
+  const empty = T.GitDiffTree({ state: { ...state, files: [], selectedPath: null }, t: tf })
+  assert.match(textOf(empty), /files.diffEmpty/)
+})
+
+test('ProjectFilesModal renders the git diff view and toggles the changed-files tree', () => {
+  const gitDiff = {
+    sessionId: 's1', status: 'ready', omitted: 0, selectedPath: 'src/a.js', wrap: true, treeVisible: true,
+    files: [{
+      path: 'src/a.js', status: 'modified', additions: 1, deletions: 1, binary: false, untracked: false, oversized: false,
+      hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
+    }],
+  }
+  const base = {
+    state: { open: true, sessionId: 's1', root: '/a/proj', title: 'Proj', view: 'diff' },
+    treeState: { root: '/a/proj', title: 'Proj', entries: [], directories: {}, expanded: [], error: null },
+    viewerState: { sessionId: 's1', tabs: [], activePath: null, files: {}, wrap: false },
+    transport: { status: 'ready' },
+    useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
+    useGitDiff: (selector) => selector(gitDiff),
+    loadGitDiff() {}, refreshGitDiff() {}, selectGitDiffFile() {}, toggleGitDiffWrap() {}, toggleGitDiffTree() {},
+    view: 'diff',
+    t: tf,
+    openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, openFile() {}, closeFile() {},
+    setActiveFile() {}, loadMoreFile() {}, reloadFile() {}, setWrap() {}, setMarkdownSource() {},
+    openInPreview() {}, canOpenPreview() { return false; },
+    renderFactorySlot() { return { type: 'normal-tree' } },
+  }
+  const element = T.ProjectFilesModal(base)
+  assert.equal(findNodes(element, (node) => node.type === T.GitDiffPanel).length, 1)
+  assert.equal(findNodes(element, (node) => node.type === T.GitDiffTree).length, 1)
+  assert.equal(findNodes(element, (node) => node.type === 'normal-tree').length, 0)
+  const diffButton = findNodes(element, (node) => node.type === 'button' && node.props['aria-label'] === 'files.gitDiff')[0]
+  assert.equal(diffButton.props['aria-pressed'], true)
+  const withoutTree = T.ProjectFilesModal({
+    ...base,
+    useGitDiff: (selector) => selector({ ...gitDiff, treeVisible: false }),
+  })
+  assert.equal(findNodes(withoutTree, (node) => node.type === T.GitDiffTree).length, 0)
+  assert.equal(findNodes(withoutTree, (node) => node.type === 'normal-tree').length, 1)
+})
+
+test('apply loads local git changes for the diff view through forgePanel.localDiff', async () => {
+  const calls = []
+  const fixture = makeApplyContext({
+    provideOverlay: true,
+    provideSidebar: true,
+    provideFilesRemote: true,
+  })
+  fixture.ctx.remote.forgePanel = {
+    async localDiff(sessionId, scope, signal) {
+      calls.push({ sessionId, scope, hasSignal: signal !== undefined })
+      return {
+        base: 'HEAD', omitted: 0,
+        files: [{
+          path: 'src/a.js', status: 'modified', additions: 1, deletions: 1,
+          binary: false, untracked: false, oversized: false,
+          hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
+        }],
+      }
+    },
+  }
+  try {
+    plugin.apply(fixture.ctx)
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
+    assert.ok(modalReg)
+    const face = modalReg.definition.inject()
+    face.openProject('s1', '/a/proj', 'Proj')
+    face.setModalView('diff')
+    assert.equal(face.useModal((value) => value).view, 'diff')
+    face.loadGitDiff('s1')
+    await waitFor(() => face.useGitDiff((value) => value).status === 'ready')
+    const diff = face.useGitDiff((value) => value)
+    assert.equal(diff.files[0].path, 'src/a.js')
+    assert.equal(diff.selectedPath, 'src/a.js')
+    assert.deepEqual(calls[0], { sessionId: 's1', scope: { kind: 'uncommitted' }, hasSignal: true })
+    face.selectGitDiffFile('src/a.js')
+    face.toggleGitDiffWrap()
+    assert.equal(face.useGitDiff((value) => value).wrap, false)
+    face.toggleGitDiffTree()
+    assert.equal(face.useGitDiff((value) => value).treeVisible, false)
+  } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+  }
+})

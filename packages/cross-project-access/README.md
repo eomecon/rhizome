@@ -128,6 +128,16 @@ review replaces the file tab area with its read-only diff view: the file
 selector lists the turn's changed files, and loading, error, binary, and
 oversized states show localized messages.
 
+The header also has a tree-icon **Git changes** view next to **Files /
+Terminal**. It reads the current working tree changes against `HEAD`
+(including untracked files) from DSH's Forge local-changes API when available:
+the left side shows the selected changed file as a side-by-side diff with
+wrapping by default, and the right side lists changed files with status letters
+and line counts. A tree button in the diff header toggles between the
+changed-files tree and the normal project file tree; clicking a changed file
+selects it, and refresh reloads the Git changes. Unavailable, empty, binary,
+oversized, and error states show localized messages.
+
 The header also has a **Files / Terminal** view switch. The terminal view runs
 one terminal in the current Session workspace (the project selector only
 affects file browsing), reuses the built-in DSH terminal renderer, and keeps
@@ -179,6 +189,10 @@ instead of files.
   and rely on Mermaid's strict mode (some diagram features that require unsafe
   HTML may not render); chat messages and other Markdown surfaces are
   unchanged.
+- The dialog Git changes view uses DSH Forge's `uncommitted` local-diff scope
+  only. It does not stage or unstage files, choose another base branch, show
+  commit history, open files natively, or work without the Forge panel. Its
+  changed-files list is flat rather than hierarchical.
 - The dialog change review is a simplified read-only diff viewer. It reads the
   turn's change summary and comparison routes, shows side-by-side old/new diff
   columns with line numbers and a Wrap toggle, and does not offer the right Sidebar review's

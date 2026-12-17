@@ -94,6 +94,12 @@ window.__ModuleLoader__.load({
       'files.reviewOld': '旧',
       'files.reviewNew': '新',
       'files.reviewWrap': '换行',
+      'files.gitDiff': 'Git 改动',
+      'files.diffLoading': '正在读取 Git 改动…',
+      'files.diffError': '无法读取 Git 改动。',
+      'files.diffEmpty': '当前没有 Git 改动。',
+      'files.diffTree': '改动的文件',
+      'files.diffToggleTree': '切换改动文件树',
     }
 
     const en = {
@@ -173,6 +179,12 @@ window.__ModuleLoader__.load({
       'files.reviewOld': 'Old',
       'files.reviewNew': 'New',
       'files.reviewWrap': 'Wrap',
+      'files.gitDiff': 'Git changes',
+      'files.diffLoading': 'Loading Git changes…',
+      'files.diffError': 'Could not load Git changes.',
+      'files.diffEmpty': 'No Git changes.',
+      'files.diffTree': 'Changed files',
+      'files.diffToggleTree': 'Toggle changed files tree',
     }
 
     const CSS = `
@@ -723,6 +735,12 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
 }
+.dsh-cpa-view-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 7px;
+}
 .dsh-cpa-view-button:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 1px;
@@ -777,6 +795,62 @@ window.__ModuleLoader__.load({
 }
 .dsh-cpa-mermaid-loading { color: var(--dsw-alias-label-tertiary); font-size: 13px; }
 .dsh-cpa-mermaid-error { color: var(--dsw-alias-state-error-primary); font-size: 13px; }
+.dsh-cpa-ide-diff {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.dsh-cpa-diff-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  padding: 4px;
+  overflow: auto;
+}
+.dsh-cpa-diff-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+.dsh-cpa-diff-tree-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-cpa-diff-tree-active { background: var(--dsw-alias-bg-layer-2); }
+.dsh-cpa-diff-tree-status {
+  flex: none;
+  width: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+.dsh-cpa-diff-tree-added { color: var(--dsw-alias-state-success-primary); }
+.dsh-cpa-diff-tree-deleted { color: var(--dsw-alias-state-error-primary); }
+.dsh-cpa-diff-tree-modified { color: var(--dsw-alias-label-secondary); }
+.dsh-cpa-diff-tree-renamed { color: var(--dsw-alias-state-business-primary); }
+.dsh-cpa-diff-tree-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-cpa-diff-tree-counts {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
 .dsh-cpa-ide-review {
   display: flex;
   flex: 1;
@@ -2402,6 +2476,120 @@ window.__ModuleLoader__.load({
       const key = keys[code]
       if (key !== undefined) return typeof t === 'function' ? t(key) : key
       return typeof t === 'function' ? t('files.loadFailed') : 'Unable to read this file.'
+    }
+
+    function createGitDiffManager(options = {}) {
+      const loadDiff = options.loadDiff
+      const store = createStore({
+        sessionId: null,
+        status: 'idle',
+        files: [],
+        omitted: 0,
+        selectedPath: null,
+        wrap: true,
+        treeVisible: true,
+      })
+      let controller = null
+      let generation = 0
+      let disposed = false
+
+      function abort() {
+        if (controller !== null) {
+          try { controller.abort() } catch {}
+          controller = null
+        }
+      }
+
+      function update(patch) {
+        if (disposed) return
+        store.set({ ...store.get(), ...patch })
+      }
+
+      function load(sessionId, force = false) {
+        if (disposed || typeof sessionId !== 'string' || sessionId === '') return
+        const current = store.get()
+        if (!force && current.sessionId === sessionId
+          && (current.status === 'loading' || current.status === 'ready')) return
+        abort()
+        const gen = ++generation
+        const active = typeof AbortController === 'function' ? new AbortController() : null
+        controller = active
+        const previous = current.sessionId === sessionId ? current.selectedPath : null
+        update({
+          sessionId,
+          status: 'loading',
+          files: [],
+          omitted: 0,
+          selectedPath: previous,
+        })
+        const signal = active ? active.signal : undefined
+        void (async () => {
+          try {
+            if (typeof loadDiff !== 'function') throw new Error('git-diff-unavailable')
+            const result = await loadDiff(sessionId, signal)
+            if (disposed || gen !== generation) return
+            if (!result || typeof result !== 'object' || !Array.isArray(result.files)) {
+              throw new Error('git-diff-invalid')
+            }
+            const files = result.files.filter((file) => file && typeof file === 'object'
+              && typeof file.path === 'string' && file.path !== '')
+            const selected = previous !== null && files.some((file) => file.path === previous)
+              ? previous
+              : (files[0] ? files[0].path : null)
+            update({
+              status: 'ready',
+              files,
+              omitted: typeof result.omitted === 'number' ? result.omitted : 0,
+              selectedPath: selected,
+            })
+          } catch {
+            if (disposed || gen !== generation) return
+            update({ status: 'error', files: [], omitted: 0, selectedPath: null })
+          }
+        })()
+      }
+
+      function select(path) {
+        if (disposed || typeof path !== 'string' || path === '') return
+        const state = store.get()
+        if (!Array.isArray(state.files) || !state.files.some((file) => file && file.path === path)) return
+        if (state.selectedPath !== path) update({ selectedPath: path })
+      }
+
+      function toggleWrap() {
+        if (disposed) return
+        update({ wrap: store.get().wrap !== true })
+      }
+
+      function toggleTree() {
+        if (disposed) return
+        update({ treeVisible: store.get().treeVisible !== true })
+      }
+
+      function reload() {
+        const state = store.get()
+        if (state.sessionId === null) return
+        load(state.sessionId, true)
+      }
+
+      function clear() {
+        if (disposed) return
+        abort()
+        generation += 1
+        update({
+          sessionId: null, status: 'idle', files: [], omitted: 0,
+          selectedPath: null, wrap: true, treeVisible: true,
+        })
+      }
+
+      function dispose() {
+        if (disposed) return
+        abort()
+        generation += 1
+        disposed = true
+      }
+
+      return { store, load, select, toggleWrap, toggleTree, reload, clear, dispose }
     }
 
     function createChangeReviewManager(options = {}) {
@@ -4549,6 +4737,64 @@ window.__ModuleLoader__.load({
       return rows
     }
 
+    function cpaDiffTreeIcon() {
+      return h('svg', {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        h('path', { d: 'M3 2v12' }),
+        h('path', { d: 'M3 4h5a2 2 0 0 1 2 2v3' }),
+        h('path', { d: 'M3 10h5a2 2 0 0 0 2-2V6' }),
+        h('circle', { cx: 10, cy: 9, r: 1.4 }))
+    }
+
+    function diffSplitBody(diff, text, wrap) {
+      const rows = [
+        h('div', { key: 'split-head', className: 'dsh-cpa-diff-split-header' },
+          h('div', { className: 'dsh-cpa-diff-split-cell' }, text('files.reviewOld')),
+          h('div', { className: 'dsh-cpa-diff-split-cell' }, text('files.reviewNew'))),
+      ]
+      const hunks = diff && Array.isArray(diff.hunks) ? diff.hunks : []
+      for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex++) {
+        const hunk = hunks[hunkIndex] || {}
+        const oldStart = Number.isFinite(hunk.oldStart) ? hunk.oldStart : 0
+        const oldLines = Number.isFinite(hunk.oldLines) ? hunk.oldLines : 0
+        const newStart = Number.isFinite(hunk.newStart) ? hunk.newStart : 0
+        const newLines = Number.isFinite(hunk.newLines) ? hunk.newLines : 0
+        rows.push(h('div', {
+          key: 'hunk-' + hunkIndex, className: 'dsh-cpa-diff-hunk-header',
+        }, '@@ -' + oldStart + ',' + oldLines + ' +' + newStart + ',' + newLines + ' @@'))
+        const sideRows = splitReviewHunkRows(hunk)
+        for (let rowIndex = 0; rowIndex < sideRows.length; rowIndex++) {
+          const row = sideRows[rowIndex]
+          const cell = (side, key) => {
+            const value = row[side]
+            const cls = value === null || value === undefined
+              ? ' dsh-cpa-diff-empty'
+              : (value.kind === 'add' ? ' dsh-cpa-diff-add'
+                : (value.kind === 'del' ? ' dsh-cpa-diff-del' : ''))
+            return h('div', { key, className: 'dsh-cpa-diff-split-cell' + cls },
+              h('span', { className: 'dsh-cpa-diff-num' }, value === null || value === undefined ? '' : String(value.no)),
+              h('span', { className: 'dsh-cpa-diff-text' }, value === null || value === undefined ? '' : value.text))
+          }
+          rows.push(h('div', {
+            key: 'row-' + hunkIndex + '-' + rowIndex,
+            className: 'dsh-cpa-diff-split-row',
+          }, cell('left', 'left'), cell('right', 'right')))
+        }
+      }
+      return h('div', {
+        className: 'dsh-cpa-review-body' + (wrap === true ? ' dsh-cpa-review-wrap' : ''),
+      }, ...rows)
+    }
+
     function ChangeReviewPanel(props) {
       const { state, t, onSelect, onClose, onToggleWrap } = props
       if (!state || state.status === 'idle') return null
@@ -4606,47 +4852,109 @@ window.__ModuleLoader__.load({
       } else if (state.diff.kind === 'oversized') {
         body = h('div', { className: 'dsh-cpa-review-status' }, text('files.reviewOversized'))
       } else if (state.diff.kind === 'text' && Array.isArray(state.diff.hunks)) {
-        const rows = [
-          h('div', { key: 'split-head', className: 'dsh-cpa-diff-split-header' },
-            h('div', { className: 'dsh-cpa-diff-split-cell' }, text('files.reviewOld')),
-            h('div', { className: 'dsh-cpa-diff-split-cell' }, text('files.reviewNew'))),
-        ]
-        for (let hunkIndex = 0; hunkIndex < state.diff.hunks.length; hunkIndex++) {
-          const hunk = state.diff.hunks[hunkIndex] || {}
-          const oldStart = Number.isFinite(hunk.oldStart) ? hunk.oldStart : 0
-          const oldLines = Number.isFinite(hunk.oldLines) ? hunk.oldLines : 0
-          const newStart = Number.isFinite(hunk.newStart) ? hunk.newStart : 0
-          const newLines = Number.isFinite(hunk.newLines) ? hunk.newLines : 0
-          rows.push(h('div', {
-            key: 'hunk-' + hunkIndex, className: 'dsh-cpa-diff-hunk-header',
-          }, '@@ -' + oldStart + ',' + oldLines + ' +' + newStart + ',' + newLines + ' @@'))
-          const sideRows = splitReviewHunkRows(hunk)
-          for (let rowIndex = 0; rowIndex < sideRows.length; rowIndex++) {
-            const row = sideRows[rowIndex]
-            const cell = (side, key) => {
-              const value = row[side]
-              const cls = value === null || value === undefined
-                ? ' dsh-cpa-diff-empty'
-                : (value.kind === 'add' ? ' dsh-cpa-diff-add'
-                  : (value.kind === 'del' ? ' dsh-cpa-diff-del' : ''))
-              return h('div', { key, className: 'dsh-cpa-diff-split-cell' + cls },
-                h('span', { className: 'dsh-cpa-diff-num' }, value === null || value === undefined ? '' : String(value.no)),
-                h('span', { className: 'dsh-cpa-diff-text' }, value === null || value === undefined ? '' : value.text))
-            }
-            rows.push(h('div', {
-              key: 'row-' + hunkIndex + '-' + rowIndex,
-              className: 'dsh-cpa-diff-split-row',
-            }, cell('left', 'left'), cell('right', 'right')))
-          }
-        }
-        body = h('div', {
-          className: 'dsh-cpa-review-body' + (state.wrap === true ? ' dsh-cpa-review-wrap' : ''),
-        }, ...rows)
+        body = diffSplitBody(state.diff, text, state.wrap === true)
       } else {
         body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
           text('files.reviewError'))
       }
       return h('div', { className: 'dsh-cpa-review', 'data-cpa-review': '' }, header, body)
+    }
+
+    function GitDiffPanel(props) {
+      const { state, t, onToggleWrap, onToggleTree } = props
+      if (!state || state.sessionId === null) return null
+      const text = typeof t === 'function' ? t : (key) => key
+      const files = Array.isArray(state.files) ? state.files : []
+      const current = files.find((file) => file && file.path === state.selectedPath) || null
+      const header = h('div', { className: 'dsh-cpa-review-header' },
+        h('span', { className: 'dsh-cpa-review-title', title: current ? current.path : '' },
+          current ? current.path : text('files.gitDiff')),
+        h('button', {
+          type: 'button',
+          className: 'dsh-cpa-ide-tool' + (state.wrap === true ? ' dsh-cpa-ide-tool-active' : ''),
+          'aria-pressed': state.wrap === true,
+          'aria-label': text('files.reviewWrap'),
+          title: text('files.reviewWrap'),
+          onClick: () => { if (typeof onToggleWrap === 'function') onToggleWrap() },
+        }, text('files.reviewWrap')),
+        h('button', {
+          type: 'button',
+          className: 'dsh-cpa-ide-tool' + (state.treeVisible === true ? ' dsh-cpa-ide-tool-active' : ''),
+          'aria-pressed': state.treeVisible === true,
+          'aria-label': text('files.diffToggleTree'),
+          title: text('files.diffToggleTree'),
+          onClick: () => { if (typeof onToggleTree === 'function') onToggleTree() },
+        }, cpaDiffTreeIcon()))
+      let body
+      if (state.status === 'loading' || state.status === 'idle') {
+        body = h('div', { className: 'dsh-cpa-review-status', role: 'status' }, text('files.diffLoading'))
+      } else if (state.status === 'error') {
+        body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
+          text('files.diffError'))
+      } else if (files.length === 0) {
+        body = h('div', { className: 'dsh-cpa-review-status' }, text('files.diffEmpty'))
+      } else if (current === null) {
+        body = h('div', { className: 'dsh-cpa-review-status' }, text('files.diffLoading'))
+      } else if (current.binary === true) {
+        body = h('div', { className: 'dsh-cpa-review-status' }, text('files.reviewBinary'))
+      } else if (current.oversized === true) {
+        body = h('div', { className: 'dsh-cpa-review-status' }, text('files.reviewOversized'))
+      } else if (Array.isArray(current.hunks)) {
+        body = diffSplitBody({ kind: 'text', hunks: current.hunks }, text, state.wrap === true)
+      } else {
+        body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
+          text('files.diffError'))
+      }
+      return h('div', { className: 'dsh-cpa-review', 'data-cpa-git-diff': '' }, header, body)
+    }
+
+    function GitDiffTree(props) {
+      const { state, t, onSelect } = props
+      const text = typeof t === 'function' ? t : (key) => key
+      if (!state || state.sessionId === null) return null
+      const files = Array.isArray(state.files) ? state.files : []
+      if (state.status === 'loading' || state.status === 'idle') {
+        return h('div', { className: 'dsh-cpa-review-status', role: 'status' }, text('files.diffLoading'))
+      }
+      if (state.status === 'error') {
+        return h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
+          text('files.diffError'))
+      }
+      if (files.length === 0) {
+        return h('div', { className: 'dsh-cpa-review-status' }, text('files.diffEmpty'))
+      }
+      return h('div', {
+        className: 'dsh-cpa-diff-tree',
+        role: 'tree',
+        'aria-label': text('files.diffTree'),
+      }, ...files.map((file) => {
+        const status = file.untracked === true ? 'untracked' : file.status
+        const letter = status === 'added' ? 'A'
+          : status === 'deleted' ? 'D'
+            : status === 'renamed' ? 'R'
+              : status === 'untracked' ? 'U'
+                : 'M'
+        const statusClass = status === 'added' || status === 'untracked' ? 'added'
+          : status === 'deleted' ? 'deleted'
+            : status === 'renamed' ? 'renamed' : 'modified'
+        return h('button', {
+          key: file.path,
+          type: 'button',
+          role: 'treeitem',
+          className: 'dsh-cpa-diff-tree-row' + (state.selectedPath === file.path ? ' dsh-cpa-diff-tree-active' : ''),
+          title: file.path,
+          'aria-selected': state.selectedPath === file.path,
+          onClick: () => { if (typeof onSelect === 'function') onSelect(file.path) },
+        },
+          h('span', { className: 'dsh-cpa-diff-tree-status dsh-cpa-diff-tree-' + statusClass }, letter),
+          h('span', { className: 'dsh-cpa-diff-tree-path' }, file.path),
+          file.binary === true
+            ? h('span', { className: 'dsh-cpa-diff-tree-counts' }, 'bin')
+            : h('span', { className: 'dsh-cpa-diff-tree-counts' },
+              h('span', { className: 'dsh-cpa-diff-tree-added' }, '+' + String(file.additions ?? 0)),
+              ' ',
+              h('span', { className: 'dsh-cpa-diff-tree-deleted' }, '−' + String(file.deletions ?? 0))))
+      }))
     }
 
     function ProjectFilesTerminal(props) {
@@ -4702,7 +5010,7 @@ window.__ModuleLoader__.load({
         treeState,
         viewerState,
         transport,
-        view: state.view === 'terminal' ? 'terminal' : 'files',
+        view: state.view === 'terminal' || state.view === 'diff' ? state.view : 'files',
         onViewChange: setModalView,
       })
     }
@@ -4741,12 +5049,19 @@ window.__ModuleLoader__.load({
         closeChangeReview,
         selectChangeReviewIndex,
         toggleChangeReviewWrap,
+        useGitDiff,
+        loadGitDiff,
+        refreshGitDiff,
+        selectGitDiffFile,
+        toggleGitDiffWrap,
+        toggleGitDiffTree,
       } = props
       const sessionId = state.sessionId
       const snapshot = typeof useProjects === 'function' ? useProjects(sessionId, (value) => value) : {}
       const transportStatus = transport && typeof transport.status === 'string' ? transport.status : 'ready'
       const [internalView, setInternalView] = React.useState('files')
-      const view = props.view === 'files' || props.view === 'terminal' ? props.view : internalView
+      const view = props.view === 'files' || props.view === 'terminal' || props.view === 'diff'
+        ? props.view : internalView
       const setView = (next) => {
         if (typeof props.onViewChange === 'function') props.onViewChange(next)
         setInternalView(next)
@@ -4762,6 +5077,16 @@ window.__ModuleLoader__.load({
       const reviewState = typeof useChangeReview === 'function' ? useChangeReview((value) => value) : null
       const reviewActive = reviewState !== null && reviewState !== undefined
         && reviewState.sessionId === sessionId && reviewState.status !== 'idle'
+      const gitDiffState = typeof useGitDiff === 'function' ? useGitDiff((value) => value) : null
+      const gitDiffTreeActive = view === 'diff' && gitDiffState !== null && gitDiffState !== undefined
+        && gitDiffState.treeVisible !== false
+      const loadGitDiffRef = React.useRef(loadGitDiff)
+      loadGitDiffRef.current = loadGitDiff
+      React.useEffect(() => {
+        if (view !== 'diff') return
+        const load = loadGitDiffRef.current
+        if (typeof load === 'function') load(sessionId)
+      }, [sessionId, view])
       const setTerminalActiveRef = React.useRef(setTerminalActive)
       setTerminalActiveRef.current = setTerminalActive
       React.useEffect(() => {
@@ -4996,7 +5321,9 @@ window.__ModuleLoader__.load({
             'aria-busy': transportStatus === 'loading' || treeLoading
               || (activeFile !== null && activeFile !== undefined && activeFile.loading === true)
               || (reviewActive && (reviewState.status === 'loading'
-                || reviewState.diffStatus === 'loading' || reviewState.diffStatus === 'idle')),
+                || reviewState.diffStatus === 'loading' || reviewState.diffStatus === 'idle'))
+              || (view === 'diff' && gitDiffState !== null && gitDiffState !== undefined
+                && (gitDiffState.status === 'loading' || gitDiffState.status === 'idle')),
             tabIndex: -1,
             ref: dialogRef,
           },
@@ -5031,14 +5358,27 @@ window.__ModuleLoader__.load({
                   className: 'dsh-cpa-view-button',
                   'aria-pressed': view === 'terminal',
                   onClick: () => setView('terminal'),
-                }, t('files.viewTerminal'))),
+                }, t('files.viewTerminal')),
+                h('button', {
+                  key: 'diff',
+                  type: 'button',
+                  className: 'dsh-cpa-view-button dsh-cpa-view-icon'
+                    + (view === 'diff' ? ' dsh-cpa-view-button-active' : ''),
+                  'aria-pressed': view === 'diff',
+                  'aria-label': t('files.gitDiff'),
+                  title: t('files.gitDiff'),
+                  onClick: () => setView('diff'),
+                }, cpaDiffTreeIcon())),
               h('button', {
                 key: 'refresh',
                 type: 'button',
                 className: 'dsh-cpa-ide-iconbutton',
                 title: t('files.refresh'),
                 'aria-label': t('files.refresh'),
-                onClick: () => { if (typeof refresh === 'function') refresh() },
+                onClick: () => {
+                  if (view === 'diff' && typeof refreshGitDiff === 'function') refreshGitDiff()
+                  else if (typeof refresh === 'function') refresh()
+                },
               }, cpaRefreshIcon()),
               h('button', {
                 key: 'close',
@@ -5050,6 +5390,15 @@ window.__ModuleLoader__.load({
               }, cpaCloseIcon())),
             h('div', { key: 'body', className: 'dsh-cpa-ide-body' },
               h('section', { key: 'main', className: 'dsh-cpa-ide-main' },
+                view === 'diff'
+                  ? h('div', { key: 'git-diff', className: 'dsh-cpa-ide-diff' },
+                    h(GitDiffPanel, {
+                      state: gitDiffState,
+                      t,
+                      onToggleWrap: toggleGitDiffWrap,
+                      onToggleTree: toggleGitDiffTree,
+                    }))
+                  : null,
                 view === 'terminal'
                   ? h('div', {
                     key: 'terminal',
@@ -5143,7 +5492,14 @@ window.__ModuleLoader__.load({
                   ? h('div', { key: 'editor', className: 'dsh-cpa-ide-editor' }, editor)
                   : null),
               h('aside', { key: 'explorer', className: 'dsh-cpa-ide-explorer' },
-                h('div', { key: 'tree', className: 'dsh-cpa-ide-explorer-body' }, treeContent))))))
+                h('div', { key: 'tree', className: 'dsh-cpa-ide-explorer-body' },
+                  gitDiffTreeActive
+                    ? h(GitDiffTree, {
+                      state: gitDiffState,
+                      t,
+                      onSelect: selectGitDiffFile,
+                    })
+                    : treeContent))))))
     }
 
     function FilesProjectSwitcher(props) {
@@ -5245,6 +5601,7 @@ window.__ModuleLoader__.load({
       createProjectFilesManager,
       createProjectFileViewerManager,
       createChangeReviewManager,
+      createGitDiffManager,
       fileErrorText,
       languageOfFile,
       languageOfFence,
@@ -5267,6 +5624,8 @@ window.__ModuleLoader__.load({
       ProjectFilesModal,
       ProjectFilesTerminal,
       ChangeReviewPanel,
+      GitDiffPanel,
+      GitDiffTree,
       splitReviewHunkRows,
       ProjectFilesGuideCard,
       FilesProjectSwitcher,
@@ -5326,6 +5685,18 @@ window.__ModuleLoader__.load({
           },
         })
         ctx.effect(() => () => { changeReviewManager.dispose() }, 'cross-project-access.change-review')
+        const gitDiffManager = createGitDiffManager({
+          loadDiff: async (sessionId, signal) => {
+            const direct = ctx.remote && ctx.remote.forgePanel
+              && typeof ctx.remote.forgePanel.localDiff === 'function'
+              ? ctx.remote.forgePanel
+              : undefined
+            const panel = direct || (typeof ctx.get === 'function' ? ctx.get('remote.forgePanel') : undefined)
+            if (!panel || typeof panel.localDiff !== 'function') throw new Error('git-diff-unavailable')
+            return panel.localDiff(sessionId, { kind: 'uncommitted' }, signal)
+          },
+        })
+        ctx.effect(() => () => { gitDiffManager.dispose() }, 'cross-project-access.git-diff')
         let bypassModalOpenResource = false
         ctx.effect(() => {
           const remote = ctx.remote
@@ -5483,7 +5854,7 @@ window.__ModuleLoader__.load({
             sessionId,
             root: treeRoot,
             title,
-            view: view === 'terminal' ? 'terminal' : 'files',
+            view: view === 'terminal' || view === 'diff' ? view : 'files',
           })
           changeReviewManager.close()
           viewerManager.reset(sessionId)
@@ -5673,7 +6044,7 @@ window.__ModuleLoader__.load({
         }
         const setModalView = (next) => {
           const current = modalStore.get()
-          const view = next === 'terminal' ? 'terminal' : 'files'
+          const view = next === 'terminal' || next === 'diff' ? next : 'files'
           if (!current.open || current.view === view) return
           modalStore.set({ ...current, view })
         }
@@ -5843,6 +6214,7 @@ window.__ModuleLoader__.load({
           modalStore.set({ ...current, open: false, view: 'files' })
           viewerManager.clear()
           changeReviewManager.close()
+          gitDiffManager.clear()
         }
         const refreshProjectFiles = () => {
           const current = modalStore.get()
@@ -5922,6 +6294,12 @@ window.__ModuleLoader__.load({
               closeChangeReview: () => changeReviewManager.close(),
               selectChangeReviewIndex: (index) => changeReviewManager.select(index),
               toggleChangeReviewWrap: () => changeReviewManager.toggleWrap(),
+              useGitDiff: (selector) => useStore(gitDiffManager.store, selector),
+              loadGitDiff: (sessionId) => gitDiffManager.load(sessionId, false),
+              refreshGitDiff: () => gitDiffManager.reload(),
+              selectGitDiffFile: (path) => gitDiffManager.select(path),
+              toggleGitDiffWrap: () => gitDiffManager.toggleWrap(),
+              toggleGitDiffTree: () => gitDiffManager.toggleTree(),
               setTerminalActive: (sessionId) => terminalCoordinator.setActive(sessionId),
               closeTerminal: () => terminalCoordinator.close(),
               restartTerminal: () => terminalCoordinator.restart(),
