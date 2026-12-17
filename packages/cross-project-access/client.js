@@ -2651,6 +2651,8 @@ window.__ModuleLoader__.load({
         diff: null,
         diffStatus: 'idle',
         wrap: true,
+        treeVisible: true,
+        collapsed: [],
       })
       let controller = null
       let generation = 0
@@ -2711,7 +2713,8 @@ window.__ModuleLoader__.load({
         const active = typeof AbortController === 'function' ? new AbortController() : null
         controller = active
         update({
-          sessionId, seq, turn, index: requested, summary: null, status: 'loading', diff: null, diffStatus: 'idle',
+          sessionId, seq, turn, index: requested, summary: null, status: 'loading',
+          diff: null, diffStatus: 'idle', treeVisible: true, collapsed: [],
         })
         const signal = active ? active.signal : undefined
         void (async () => {
@@ -2771,6 +2774,21 @@ window.__ModuleLoader__.load({
         update({ wrap: store.get().wrap !== true })
       }
 
+      function toggleTree() {
+        if (disposed) return
+        update({ treeVisible: store.get().treeVisible !== true })
+      }
+
+      function toggleDir(path) {
+        if (disposed || typeof path !== 'string' || path === '') return
+        const state = store.get()
+        const collapsed = Array.isArray(state.collapsed) ? state.collapsed.slice() : []
+        const index = collapsed.indexOf(path)
+        if (index >= 0) collapsed.splice(index, 1)
+        else collapsed.push(path)
+        update({ collapsed })
+      }
+
       function close() {
         if (disposed) return
         abort()
@@ -2778,6 +2796,7 @@ window.__ModuleLoader__.load({
         update({
           sessionId: null, seq: null, turn: null, index: 0,
           summary: null, status: 'idle', diff: null, diffStatus: 'idle', wrap: true,
+          treeVisible: true, collapsed: [],
         })
       }
 
@@ -2788,7 +2807,7 @@ window.__ModuleLoader__.load({
         disposed = true
       }
 
-      return { store, open, select, reload, toggleWrap, close, dispose }
+      return { store, open, select, reload, toggleWrap, toggleTree, toggleDir, close, dispose }
     }
 
     function createProjectFileViewerManager(options = {}) {
@@ -4915,6 +4934,48 @@ window.__ModuleLoader__.load({
       return text('files.diffError')
     }
 
+    function reviewGitDiffState(reviewState) {
+      if (!reviewState || reviewState.status === 'idle') return null
+      const summary = reviewState.summary
+      const summaryFiles = summary && Array.isArray(summary.files) ? summary.files : []
+      const files = summaryFiles.map((file, index) => {
+        const selected = index === reviewState.index
+        const diff = selected ? reviewState.diff : null
+        const kind = diff ? diff.kind : null
+        const path = file && typeof file.path === 'string' && file.path !== ''
+          ? file.path
+          : (file && typeof file.display === 'string' && file.display !== '' ? file.display : '#' + (index + 1))
+        const added = file && Number.isFinite(file.added) ? file.added
+          : (file && Number.isFinite(file.additions) ? file.additions : 0)
+        const deleted = file && Number.isFinite(file.deleted) ? file.deleted
+          : (file && Number.isFinite(file.deletions) ? file.deletions : 0)
+        return {
+          path,
+          display: file && typeof file.display === 'string' && file.display !== '' ? file.display : path,
+          status: 'modified',
+          additions: added,
+          deletions: deleted,
+          binary: Boolean(file && file.binary === true) || kind === 'binary',
+          oversized: Boolean(file && file.oversized === true) || kind === 'oversized',
+          untracked: false,
+          hunks: selected && kind === 'text' && diff && Array.isArray(diff.hunks) ? diff.hunks : [],
+        }
+      })
+      const current = files[reviewState.index]
+      return {
+        sessionId: reviewState.sessionId,
+        status: reviewState.status,
+        diffStatus: reviewState.status === 'ready' ? (reviewState.diffStatus || 'ready') : undefined,
+        error: reviewState.status === 'error' ? 'review-error' : null,
+        files,
+        omitted: 0,
+        selectedPath: current ? current.path : null,
+        wrap: reviewState.wrap === true,
+        treeVisible: reviewState.treeVisible !== false,
+        collapsed: Array.isArray(reviewState.collapsed) ? reviewState.collapsed : [],
+      }
+    }
+
     function GitDiffPanel(props) {
       const { state, t, onToggleWrap, onToggleTree } = props
       if (!state || state.sessionId === null) return null
@@ -4950,6 +5011,11 @@ window.__ModuleLoader__.load({
         body = h('div', { className: 'dsh-cpa-review-status' }, text('files.diffEmpty'))
       } else if (current === null) {
         body = h('div', { className: 'dsh-cpa-review-status' }, text('files.diffLoading'))
+      } else if (state.diffStatus === 'loading' || state.diffStatus === 'idle') {
+        body = h('div', { className: 'dsh-cpa-review-status', role: 'status' }, text('files.reviewLoading'))
+      } else if (state.diffStatus === 'error') {
+        body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
+          text('files.reviewError'))
       } else if (current.binary === true) {
         body = h('div', { className: 'dsh-cpa-review-status' }, text('files.reviewBinary'))
       } else if (current.oversized === true) {
@@ -5175,6 +5241,9 @@ window.__ModuleLoader__.load({
         closeChangeReview,
         selectChangeReviewIndex,
         toggleChangeReviewWrap,
+        toggleChangeReviewTree,
+        toggleChangeReviewDir,
+        refreshChangeReview,
         useGitDiff,
         loadGitDiff,
         refreshGitDiff,
@@ -5205,8 +5274,10 @@ window.__ModuleLoader__.load({
       const reviewActive = reviewState !== null && reviewState !== undefined
         && reviewState.sessionId === sessionId && reviewState.status !== 'idle'
       const gitDiffState = typeof useGitDiff === 'function' ? useGitDiff((value) => value) : null
-      const gitDiffTreeActive = view === 'diff' && gitDiffState !== null && gitDiffState !== undefined
-        && gitDiffState.treeVisible !== false
+      const reviewDiffState = reviewActive ? reviewGitDiffState(reviewState) : null
+      const activeDiffState = reviewActive ? reviewDiffState : gitDiffState
+      const activeDiffTreeActive = view === 'diff' && activeDiffState !== null && activeDiffState !== undefined
+        && activeDiffState.treeVisible !== false
       const loadGitDiffRef = React.useRef(loadGitDiff)
       loadGitDiffRef.current = loadGitDiff
       React.useEffect(() => {
@@ -5447,10 +5518,9 @@ window.__ModuleLoader__.load({
             'aria-label': t('files.title'),
             'aria-busy': transportStatus === 'loading' || treeLoading
               || (activeFile !== null && activeFile !== undefined && activeFile.loading === true)
-              || (reviewActive && (reviewState.status === 'loading'
-                || reviewState.diffStatus === 'loading' || reviewState.diffStatus === 'idle'))
-              || (view === 'diff' && gitDiffState !== null && gitDiffState !== undefined
-                && (gitDiffState.status === 'loading' || gitDiffState.status === 'idle')),
+              || (view === 'diff' && activeDiffState !== null && activeDiffState !== undefined
+                && (activeDiffState.status === 'loading' || activeDiffState.status === 'idle'
+                  || activeDiffState.diffStatus === 'loading' || activeDiffState.diffStatus === 'idle')),
             tabIndex: -1,
             ref: dialogRef,
           },
@@ -5503,8 +5573,13 @@ window.__ModuleLoader__.load({
                 title: t('files.refresh'),
                 'aria-label': t('files.refresh'),
                 onClick: () => {
-                  if (view === 'diff' && typeof refreshGitDiff === 'function') refreshGitDiff()
-                  else if (typeof refresh === 'function') refresh()
+                  if (view === 'diff' && reviewActive) {
+                    if (typeof refreshChangeReview === 'function') refreshChangeReview()
+                  } else if (view === 'diff' && typeof refreshGitDiff === 'function') {
+                    refreshGitDiff()
+                  } else if (typeof refresh === 'function') {
+                    refresh()
+                  }
                 },
               }, cpaRefreshIcon()),
               h('button', {
@@ -5520,10 +5595,10 @@ window.__ModuleLoader__.load({
                 view === 'diff'
                   ? h('div', { key: 'git-diff', className: 'dsh-cpa-ide-diff' },
                     h(GitDiffPanel, {
-                      state: gitDiffState,
+                      state: activeDiffState,
                       t,
-                      onToggleWrap: toggleGitDiffWrap,
-                      onToggleTree: toggleGitDiffTree,
+                      onToggleWrap: reviewActive ? toggleChangeReviewWrap : toggleGitDiffWrap,
+                      onToggleTree: reviewActive ? toggleChangeReviewTree : toggleGitDiffTree,
                     }))
                   : null,
                 view === 'terminal'
@@ -5537,17 +5612,7 @@ window.__ModuleLoader__.load({
                     h('div', { key: 'hint', className: 'dsh-cpa-terminal-hint' }, t('files.terminalHint')),
                     terminalContent)
                   : null,
-                view === 'files' && reviewActive
-                  ? h('div', { key: 'review', className: 'dsh-cpa-ide-review' },
-                    h(ChangeReviewPanel, {
-                      state: reviewState,
-                      t,
-                      onSelect: selectChangeReviewIndex,
-                      onClose: closeChangeReview,
-                      onToggleWrap: toggleChangeReviewWrap,
-                    }))
-                  : null,
-                view === 'files' && !reviewActive && tabs.length > 0
+                view === 'files' && tabs.length > 0
                   ? h('div', { key: 'tabs', className: 'dsh-cpa-ide-tabs' },
                   h('div', { key: 'tablist', className: 'dsh-cpa-ide-tablist' },
                     ...tabs.map((path) => {
@@ -5591,7 +5656,7 @@ window.__ModuleLoader__.load({
                       }, t('files.wrap'))
                       : null))
                   : null,
-                view === 'files' && !reviewActive && activeFile !== null && activeFile !== undefined
+                view === 'files' && activeFile !== null && activeFile !== undefined
                   ? h('div', { key: 'filebar', className: 'dsh-cpa-ide-filebar' },
                     h('span', { className: 'dsh-cpa-ide-filepath', title: activeFile.path }, activeFile.path),
                     activeIsMarkdown
@@ -5615,17 +5680,27 @@ window.__ModuleLoader__.load({
                       }, t('files.openPreview'))
                       : null)
                   : null,
-                view === 'files' && !reviewActive
+                view === 'files'
                   ? h('div', { key: 'editor', className: 'dsh-cpa-ide-editor' }, editor)
                   : null),
               h('aside', { key: 'explorer', className: 'dsh-cpa-ide-explorer' },
                 h('div', { key: 'tree', className: 'dsh-cpa-ide-explorer-body' },
-                  gitDiffTreeActive
+                  activeDiffTreeActive
                     ? h(GitDiffTree, {
-                      state: gitDiffState,
+                      state: activeDiffState,
                       t,
-                      onSelect: selectGitDiffFile,
-                      onToggleDir: toggleGitDiffDir,
+                      onSelect: reviewActive
+                        ? (path) => {
+                          const files = reviewState && reviewState.summary
+                            && Array.isArray(reviewState.summary.files) ? reviewState.summary.files : []
+                          const index = files.findIndex((file) => file
+                            && (file.path === path || file.display === path))
+                          if (index >= 0 && typeof selectChangeReviewIndex === 'function') {
+                            selectChangeReviewIndex(index)
+                          }
+                        }
+                        : selectGitDiffFile,
+                      onToggleDir: reviewActive ? toggleChangeReviewDir : toggleGitDiffDir,
                     })
                     : treeContent))))))
     }
@@ -5755,6 +5830,7 @@ window.__ModuleLoader__.load({
       GitDiffPanel,
       GitDiffTree,
       buildGitDiffTree,
+      reviewGitDiffState,
       splitReviewHunkRows,
       ProjectFilesGuideCard,
       FilesProjectSwitcher,
@@ -6139,7 +6215,9 @@ window.__ModuleLoader__.load({
           const info = sessionRootInfo(parsed.sessionId)
           if (info === null) return false
           if (!openProjectFiles(parsed.sessionId, info.root, info.title, 'diff')) return false
-          gitDiffManager.load(parsed.sessionId, true)
+          const rawIndex = options && options.params ? options.params.index : undefined
+          const index = Number.isSafeInteger(rawIndex) && rawIndex >= 0 ? rawIndex : 0
+          changeReviewManager.open(parsed.sessionId, parsed.seq, parsed.turn, index)
           return true
         }
         const openSidebarResourceInModal = (sessionIdValue, address, options) => {
@@ -6461,6 +6539,9 @@ window.__ModuleLoader__.load({
               closeChangeReview: () => changeReviewManager.close(),
               selectChangeReviewIndex: (index) => changeReviewManager.select(index),
               toggleChangeReviewWrap: () => changeReviewManager.toggleWrap(),
+              toggleChangeReviewTree: () => changeReviewManager.toggleTree(),
+              toggleChangeReviewDir: (path) => changeReviewManager.toggleDir(path),
+              refreshChangeReview: () => changeReviewManager.reload(),
               useGitDiff: (selector) => useStore(gitDiffManager.store, selector),
               loadGitDiff: (sessionId) => gitDiffManager.load(sessionId, false),
               refreshGitDiff: () => gitDiffManager.reload(),

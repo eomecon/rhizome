@@ -4327,29 +4327,37 @@ test('ChangeReviewPanel renders loading, error, binary, oversized, and unified d
   assert.match(textOf(oversized), /files.reviewOversized/)
 })
 
-test('sidebarRight.openResource opens chat file links and routes change reviews to the Git diff tree', async () => {
+test('sidebarRight.openResource opens chat file links and renders change reviews in the diff tree view', async () => {
+  const previousFetch = globalThis.fetch
+  const fetchCalls = []
+  globalThis.fetch = async (url) => {
+    fetchCalls.push(String(url))
+    if (String(url).startsWith('api/changes.summary?')) {
+      return {
+        ok: true,
+        async json() {
+          return {
+            cwd: '/a/proj',
+            files: [{ path: 'src/a.js', display: 'src/a.js', added: 1, deleted: 1 }],
+          }
+        },
+      }
+    }
+    return {
+      ok: true,
+      async json() {
+        return {
+          kind: 'text', path: 'src/a.js', display: 'src/a.js',
+          hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
+        }
+      },
+    }
+  }
   const fixture = makeApplyContext({
     provideOverlay: true,
     provideSidebar: true,
     provideFilesRemote: true,
   })
-  const forgeCalls = []
-  fixture.ctx.remote.forgePanel = {
-    async localDiff(sessionId, scope, signal) {
-      forgeCalls.push({ sessionId, scope, hasSignal: signal !== undefined })
-      return {
-        ok: true,
-        value: {
-          base: 'HEAD', omitted: 0,
-          files: [{
-            path: 'src/a.js', status: 'modified', additions: 1, deletions: 1,
-            binary: false, untracked: false, oversized: false,
-            hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
-          }],
-        },
-      }
-    },
-  }
   try {
     plugin.apply(fixture.ctx)
     const modalReg = fixture.registrations.find((entry) =>
@@ -4371,45 +4379,61 @@ test('sidebarRight.openResource opens chat file links and routes change reviews 
     assert.equal(modal.open, true)
     assert.equal(modal.view, 'diff')
     assert.equal(modal.root, '/a/proj')
-    await waitFor(() => face.useGitDiff((value) => value).status === 'ready')
-    const diff = face.useGitDiff((value) => value)
-    assert.equal(diff.selectedPath, 'src/a.js')
-    assert.equal(diff.files[0].path, 'src/a.js')
-    assert.equal(face.useChangeReview((value) => value).status, 'idle')
-    assert.deepEqual(forgeCalls[0], { sessionId: 's1', scope: { kind: 'uncommitted' }, hasSignal: true })
+    await waitFor(() => {
+      const review = face.useChangeReview((value) => value)
+      return review.status === 'ready' && review.diffStatus === 'ready'
+    })
+    const review = face.useChangeReview((value) => value)
+    assert.equal(review.sessionId, 's1')
+    assert.equal(review.seq, 7)
+    assert.equal(review.turn, 2)
+    assert.equal(review.summary.files[0].path, 'src/a.js')
+    assert.equal(review.diff.kind, 'text')
+    assert.equal(face.useGitDiff((value) => value).status, 'idle')
     assert.equal(fixture.resourceCalls.open.length, 1)
+    assert.ok(fetchCalls.some((url) => url.startsWith('api/changes.summary?sessionId=s1&seq=7')))
     service.openResource('dsh-resource://plan/session/s1/plan')
     assert.equal(fixture.resourceCalls.open.length, 2)
   } finally {
+    globalThis.fetch = previousFetch
     for (const effect of fixture.effects) {
       if (effect.cleanup) effect.cleanup()
     }
   }
 })
 
-test('ProjectFilesModal renders an active change review instead of the file editor', () => {
+test('ProjectFilesModal renders an active turn review as the diff view tree', () => {
   const review = {
     sessionId: 's1', seq: 5, turn: 2, index: 0, status: 'ready', diffStatus: 'ready', wrap: true,
-    summary: { files: [{ path: 'a.js', display: 'a.js' }] },
-    diff: { kind: 'text', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }] },
+    treeVisible: true, collapsed: [],
+    summary: { files: [{ path: 'src/a.js', display: 'src/a.js', added: 1, deleted: 1 }] },
+    diff: {
+      kind: 'text', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
+    },
   }
   const element = T.ProjectFilesModal({
-    state: { open: true, sessionId: 's1', root: '/a/proj', title: 'Proj', view: 'files' },
+    state: { open: true, sessionId: 's1', root: '/a/proj', title: 'Proj', view: 'diff' },
     treeState: { root: '/a/proj', title: 'Proj', entries: [], directories: {}, expanded: [], error: null },
     viewerState: { sessionId: 's1', tabs: [], activePath: null, files: {}, wrap: false },
     transport: { status: 'ready' },
     useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
     useChangeReview: (selector) => selector(review),
+    view: 'diff',
     closeChangeReview() {},
     selectChangeReviewIndex() {},
     toggleChangeReviewWrap() {},
+    toggleChangeReviewTree() {},
+    toggleChangeReviewDir() {},
+    refreshChangeReview() {},
     t: tf,
     openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, openFile() {}, closeFile() {},
     setActiveFile() {}, loadMoreFile() {}, reloadFile() {}, setWrap() {}, setMarkdownSource() {},
     openInPreview() {}, canOpenPreview() { return false; },
     renderFactorySlot() { return null },
   })
-  assert.equal(findNodes(element, (node) => node.type === T.ChangeReviewPanel).length, 1)
+  assert.equal(findNodes(element, (node) => node.type === T.GitDiffPanel).length, 1)
+  assert.equal(findNodes(element, (node) => node.type === T.GitDiffTree).length, 1)
+  assert.equal(findNodes(element, (node) => node.type === T.ChangeReviewPanel).length, 0)
   assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-editor').length, 0)
   assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-explorer').length, 1)
 })

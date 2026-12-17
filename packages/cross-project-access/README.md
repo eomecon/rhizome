@@ -72,9 +72,10 @@ Clicking a file row in the built-in workspace file tree (the Files page or the
 navigator beside a preview), or a file link in the conversation page, opens
 that file in the dialog instead of opening or activating a right Sidebar
 preview. Clicking a turn's changed-files card or a conversation diff entry
-opens the Git changes view (the tree-icon view with the diff tree on the right)
-inside the dialog as well, showing the current working tree changes. Diff lines
-wrap by default and can be toggled with the **Wrap** control. The dialog's own **Open in preview** button
+opens the dialog's diff view (the tree-icon view with the diff tree on the
+right) for that turn, listing that turn's changed files in the diff tree and
+showing the selected file's comparison on the left. Diff lines wrap by default
+and can be toggled with the **Wrap** control. The dialog's own **Open in preview** button
 still opens the built-in right Sidebar preview; non-file resources such as
 plans keep opening in the Sidebar.
 
@@ -126,8 +127,10 @@ tree or double-click the preview tab to pin it as a dedicated tab. Switching
 projects clears the open file tabs and loads the new tree.
 
 The header also has a tree-icon **Git changes** view next to **Files /
-Terminal**. It reads the current working tree changes against `HEAD`
-(including untracked files) from DSH's Forge local-changes API when available:
+Terminal**. Opened directly it reads the current working tree changes against
+`HEAD` (including untracked files) from DSH's Forge local-changes API when
+available; opened from a turn's changed-files card it shows that turn's changed
+files instead:
 the left side shows the selected changed file as a side-by-side diff with
 wrapping by default, and the right side shows a collapsible folder tree of
 changed files with status letters, file counts, and line counts. Folders expand
