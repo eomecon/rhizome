@@ -73,7 +73,7 @@ navigator beside a preview), or a file link in the conversation page, opens
 that file in the dialog instead of opening or activating a right Sidebar
 preview. Clicking a turn's changed-files card or a conversation diff entry
 opens that turn's change review (diff) inside the dialog as well, with a file
-selector and unified diff rows. The dialog's own **Open in preview** button
+selector and side-by-side two-column diff rows. The dialog's own **Open in preview** button
 still opens the built-in right Sidebar preview; non-file resources such as
 plans keep opening in the Sidebar.
 
@@ -179,10 +179,10 @@ instead of files.
   HTML may not render); chat messages and other Markdown surfaces are
   unchanged.
 - The dialog change review is a simplified read-only diff viewer. It reads the
-  turn's change summary and comparison routes, shows unified hunks with line
-  numbers, and does not offer the right Sidebar review's split view, native
-  open, review comments, or local workspace changes (only conversation file
-  links and turn change reviews are redirected). Other non-file resources keep
+  turn's change summary and comparison routes, shows side-by-side old/new diff
+  columns with line numbers, and does not offer the right Sidebar review's
+  native open, review comments, or local workspace changes (only conversation
+  file links and turn change reviews are redirected). Other non-file resources keep
   their existing Sidebar behavior.
 - The dialog terminal is a single terminal in the current Session workspace;
   it cannot follow the dialog's file project selector and has no multiple tabs

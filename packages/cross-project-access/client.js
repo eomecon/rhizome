@@ -91,6 +91,8 @@ window.__ModuleLoader__.load({
       'files.reviewOversized': '文件过大，无法显示改动。',
       'files.reviewSelect': '选择改动文件',
       'files.reviewBack': '返回文件',
+      'files.reviewOld': '旧',
+      'files.reviewNew': '新',
     }
 
     const en = {
@@ -167,6 +169,8 @@ window.__ModuleLoader__.load({
       'files.reviewOversized': 'File too large; changes cannot be shown.',
       'files.reviewSelect': 'Choose changed file',
       'files.reviewBack': 'Back to files',
+      'files.reviewOld': 'Old',
+      'files.reviewNew': 'New',
     }
 
     const CSS = `
@@ -862,6 +866,32 @@ window.__ModuleLoader__.load({
 .dsh-cpa-diff-del { background: var(--dsw-alias-file-diff-deleted-bg); }
 .dsh-cpa-diff-add .dsh-cpa-diff-num { background: var(--dsw-alias-file-diff-added-gutter); }
 .dsh-cpa-diff-del .dsh-cpa-diff-num { background: var(--dsw-alias-file-diff-deleted-gutter); }
+.dsh-cpa-diff-split-header {
+  display: flex;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 11px;
+}
+.dsh-cpa-diff-split-header .dsh-cpa-diff-split-cell { padding: 2px 12px; }
+.dsh-cpa-diff-split-row {
+  display: flex;
+  min-width: 100%;
+  white-space: pre;
+}
+.dsh-cpa-diff-split-cell {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.dsh-cpa-diff-split-cell + .dsh-cpa-diff-split-cell {
+  border-left: 1px solid var(--dsw-alias-border-l3);
+}
+.dsh-cpa-diff-split-cell .dsh-cpa-diff-text {
+  overflow-x: auto;
+}
+.dsh-cpa-diff-empty { background: var(--dsw-alias-bg-layer-1); }
 .dsh-cpa-sr-only {
   position: absolute;
   width: 1px;
@@ -4454,6 +4484,50 @@ window.__ModuleLoader__.load({
       return blocks
     }
 
+    function splitReviewHunkRows(hunk) {
+      const rows = []
+      let oldNo = hunk && Number.isFinite(hunk.oldStart) ? hunk.oldStart : 0
+      let newNo = hunk && Number.isFinite(hunk.newStart) ? hunk.newStart : 0
+      let deletions = []
+      let additions = []
+      const flush = () => {
+        const count = Math.max(deletions.length, additions.length)
+        for (let index = 0; index < count; index++) {
+          const left = deletions[index]
+          const right = additions[index]
+          rows.push({
+            left: left === undefined ? null : left,
+            right: right === undefined ? null : right,
+          })
+        }
+        deletions = []
+        additions = []
+      }
+      const lines = hunk && Array.isArray(hunk.lines) ? hunk.lines : []
+      for (const raw of lines) {
+        const line = typeof raw === 'string' ? raw : String(raw ?? '')
+        const marker = line.charAt(0)
+        const text = line.slice(1)
+        if (marker === '-') {
+          deletions.push({ no: oldNo, text, kind: 'del' })
+          oldNo += 1
+        } else if (marker === '+') {
+          additions.push({ no: newNo, text, kind: 'add' })
+          newNo += 1
+        } else {
+          flush()
+          rows.push({
+            left: { no: oldNo, text, kind: 'context' },
+            right: { no: newNo, text, kind: 'context' },
+          })
+          oldNo += 1
+          newNo += 1
+        }
+      }
+      flush()
+      return rows
+    }
+
     function ChangeReviewPanel(props) {
       const { state, t, onSelect, onClose } = props
       if (!state || state.status === 'idle') return null
@@ -4503,7 +4577,11 @@ window.__ModuleLoader__.load({
       } else if (state.diff.kind === 'oversized') {
         body = h('div', { className: 'dsh-cpa-review-status' }, text('files.reviewOversized'))
       } else if (state.diff.kind === 'text' && Array.isArray(state.diff.hunks)) {
-        const rows = []
+        const rows = [
+          h('div', { key: 'split-head', className: 'dsh-cpa-diff-split-header' },
+            h('div', { className: 'dsh-cpa-diff-split-cell' }, text('files.reviewOld')),
+            h('div', { className: 'dsh-cpa-diff-split-cell' }, text('files.reviewNew'))),
+        ]
         for (let hunkIndex = 0; hunkIndex < state.diff.hunks.length; hunkIndex++) {
           const hunk = state.diff.hunks[hunkIndex] || {}
           const oldStart = Number.isFinite(hunk.oldStart) ? hunk.oldStart : 0
@@ -4513,36 +4591,23 @@ window.__ModuleLoader__.load({
           rows.push(h('div', {
             key: 'hunk-' + hunkIndex, className: 'dsh-cpa-diff-hunk-header',
           }, '@@ -' + oldStart + ',' + oldLines + ' +' + newStart + ',' + newLines + ' @@'))
-          const lines = Array.isArray(hunk.lines) ? hunk.lines : []
-          let oldNo = oldStart
-          let newNo = newStart
-          for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-            const line = typeof lines[lineIndex] === 'string' ? lines[lineIndex] : String(lines[lineIndex] ?? '')
-            const marker = line.charAt(0)
-            let oldCell = ''
-            let newCell = ''
-            if (marker === '+') {
-              newCell = String(newNo)
-              newNo += 1
-            } else if (marker === '-') {
-              oldCell = String(oldNo)
-              oldNo += 1
-            } else {
-              oldCell = String(oldNo)
-              newCell = String(newNo)
-              oldNo += 1
-              newNo += 1
+          const sideRows = splitReviewHunkRows(hunk)
+          for (let rowIndex = 0; rowIndex < sideRows.length; rowIndex++) {
+            const row = sideRows[rowIndex]
+            const cell = (side, key) => {
+              const value = row[side]
+              const cls = value === null || value === undefined
+                ? ' dsh-cpa-diff-empty'
+                : (value.kind === 'add' ? ' dsh-cpa-diff-add'
+                  : (value.kind === 'del' ? ' dsh-cpa-diff-del' : ''))
+              return h('div', { key, className: 'dsh-cpa-diff-split-cell' + cls },
+                h('span', { className: 'dsh-cpa-diff-num' }, value === null || value === undefined ? '' : String(value.no)),
+                h('span', { className: 'dsh-cpa-diff-text' }, value === null || value === undefined ? '' : value.text))
             }
-            const cls = marker === '+' ? ' dsh-cpa-diff-add'
-              : (marker === '-' ? ' dsh-cpa-diff-del' : '')
             rows.push(h('div', {
-              key: 'line-' + hunkIndex + '-' + lineIndex,
-              className: 'dsh-cpa-diff-line' + cls,
-            },
-              h('span', { className: 'dsh-cpa-diff-num' }, oldCell),
-              h('span', { className: 'dsh-cpa-diff-num' }, newCell),
-              h('span', { className: 'dsh-cpa-diff-marker' }, marker === '' ? ' ' : marker),
-              h('span', { className: 'dsh-cpa-diff-text' }, line.slice(1) || ' ')))
+              key: 'row-' + hunkIndex + '-' + rowIndex,
+              className: 'dsh-cpa-diff-split-row',
+            }, cell('left', 'left'), cell('right', 'right')))
           }
         }
         body = h('div', { className: 'dsh-cpa-review-body' }, ...rows)
@@ -5169,6 +5234,7 @@ window.__ModuleLoader__.load({
       ProjectFilesModal,
       ProjectFilesTerminal,
       ChangeReviewPanel,
+      splitReviewHunkRows,
       ProjectFilesGuideCard,
       FilesProjectSwitcher,
     }

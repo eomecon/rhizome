@@ -4287,10 +4287,12 @@ test('ChangeReviewPanel renders loading, error, binary, oversized, and unified d
   const element = T.ChangeReviewPanel({ state: base, t: tf, onSelect() {}, onClose() {} })
   assert.ok(findNodes(element, (node) => node.props && node.props['data-cpa-review'] !== undefined).length === 1)
   assert.match(textOf(element), /files.reviewTitle/)
+  assert.match(textOf(element), /files.reviewOld/)
+  assert.match(textOf(element), /files.reviewNew/)
   assert.match(textOf(element), /@@ -3,2 \+3,2 @@/)
-  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-line dsh-cpa-diff-add').length, 1)
-  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-line dsh-cpa-diff-del').length, 1)
-  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-line').length, 1)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-split-row').length, 2)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-split-cell dsh-cpa-diff-del').length, 1)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-split-cell dsh-cpa-diff-add').length, 1)
   assert.match(textOf(element), /new/)
   const loading = T.ChangeReviewPanel({ state: { ...base, status: 'loading' }, t: tf })
   assert.match(textOf(loading), /files.reviewLoading/)
@@ -4395,4 +4397,24 @@ test('ProjectFilesModal renders an active change review instead of the file edit
   assert.equal(findNodes(element, (node) => node.type === T.ChangeReviewPanel).length, 1)
   assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-editor').length, 0)
   assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-explorer').length, 1)
+})
+
+test('splitReviewHunkRows aligns deletions with additions beside context lines', () => {
+  const rows = T.splitReviewHunkRows({
+    oldStart: 10, oldLines: 4, newStart: 10, newLines: 3,
+    lines: [' same', '-old-a', '-old-b', '+new-a'],
+  })
+  assert.equal(rows.length, 3)
+  assert.deepEqual(rows[0], {
+    left: { no: 10, text: 'same', kind: 'context' },
+    right: { no: 10, text: 'same', kind: 'context' },
+  })
+  assert.deepEqual(rows[1], {
+    left: { no: 11, text: 'old-a', kind: 'del' },
+    right: { no: 11, text: 'new-a', kind: 'add' },
+  })
+  assert.deepEqual(rows[2], {
+    left: { no: 12, text: 'old-b', kind: 'del' },
+    right: null,
+  })
 })
