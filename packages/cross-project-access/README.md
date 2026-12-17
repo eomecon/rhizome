@@ -73,7 +73,8 @@ navigator beside a preview), or a file link in the conversation page, opens
 that file in the dialog instead of opening or activating a right Sidebar
 preview. Clicking a turn's changed-files card or a conversation diff entry
 opens that turn's change review (diff) inside the dialog as well, with a file
-selector and side-by-side two-column diff rows. The dialog's own **Open in preview** button
+selector and side-by-side two-column diff rows. Diff lines wrap by default and
+can be toggled with the **Wrap** control. The dialog's own **Open in preview** button
 still opens the built-in right Sidebar preview; non-file resources such as
 plans keep opening in the Sidebar.
 
