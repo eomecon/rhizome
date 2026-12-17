@@ -11,7 +11,7 @@ directory under `packages/` with an independent `package.json`,
 | Plugin | Package | Purpose |
 |---|---|---|
 | [Session workspace migration](packages/session-workspace-migration/README.md) | `@eomecon/dsh-session-workspace-migration` | Move an ordinary session's complete history into another registered workspace from the session row menu. Creates a new session in the target workspace, archives the original session, and opens the new session. |
-| [Cross-project access](packages/cross-project-access/README.md) | `@eomecon/dsh-cross-project-access` | Show attempted external project access in the Session Environment rows, offer workspace registration for unregistered git roots, hide projects, and browse project files in a large IDE-style dialog. |
+| [Cross-project access](packages/cross-project-access/README.md) | `@eomecon/dsh-cross-project-access` | Show attempted external project access in the Session Environment rows, register unregistered git roots, hide projects, and browse project files in an IDE-style dialog with syntax highlighting, Markdown/Mermaid preview, a terminal, and Git diff trees. Supports DSH 0.2.x–0.3.x on Web and Desktop. |
 
 ## Layout
 
@@ -48,3 +48,18 @@ Install from GitHub Packages:
 dsh plugin --profile web add @eomecon/dsh-session-workspace-migration
 dsh plugin --profile web add @eomecon/dsh-cross-project-access
 ```
+
+## Releases
+
+Package releases are published to GitHub Packages by pushing a tag matching
+the package version:
+
+- `cross-project-access-v<version>` publishes
+  `@eomecon/dsh-cross-project-access`.
+- `v<version>` publishes
+  `@eomecon/dsh-session-workspace-migration`.
+
+See [the cross-project-access changelog](packages/cross-project-access/CHANGELOG.md)
+and [its Chinese version](packages/cross-project-access/CHANGELOG.zh.md) for
+release notes. Use the `--profile desktop` install command instead of
+`--profile web` when installing into the Desktop app.

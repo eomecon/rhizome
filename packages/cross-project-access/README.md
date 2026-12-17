@@ -4,12 +4,15 @@ Shows which projects a DSH Session has tried to access outside its own
 workspace, directly in the **Environment** rows of the Session panel, and offers
 to register unregistered Git roots as DSH workspaces.
 
+Release history: [CHANGELOG.md](CHANGELOG.md).
+
 ## Install
 
 From this monorepo:
 
 ```sh
 dsh plugin --profile web add ./packages/cross-project-access
+dsh plugin --profile desktop add ./packages/cross-project-access
 ```
 
 From GitHub Packages (requires a GitHub token with `read:packages`):
@@ -18,6 +21,7 @@ From GitHub Packages (requires a GitHub token with `read:packages`):
 npm config set @eomecon:registry https://npm.pkg.github.com
 npm config set //npm.pkg.github.com/:_authToken <GITHUB_TOKEN>
 dsh plugin --profile web add @eomecon/dsh-cross-project-access
+dsh plugin --profile desktop add @eomecon/dsh-cross-project-access
 ```
 
 ## Compatibility

@@ -9,7 +9,7 @@
 | 插件 | 包名 | 用途 |
 |---|---|---|
 | [会话迁移到其他工作区](packages/session-workspace-migration/README.zh.md) | `@eomecon/dsh-session-workspace-migration` | 在会话行菜单中把普通会话的完整历史迁移到另一个已注册工作区：在目标工作区创建新会话、自动归档原会话，并打开新会话。 |
-| [跨项目访问](packages/cross-project-access/README.zh.md) | `@eomecon/dsh-cross-project-access` | 在会话环境行中显示尝试访问的外部项目，提示把未注册的 git 根目录注册为工作区，支持屏蔽项目并在大弹窗中查看项目文件。 |
+| [跨项目访问](packages/cross-project-access/README.zh.md) | `@eomecon/dsh-cross-project-access` | 在会话环境行中显示尝试访问的外部项目，把未注册的 git 根目录注册为工作区，支持屏蔽项目，并在 IDE 风格弹窗中查看项目文件（含语法高亮、Markdown/Mermaid 预览、终端和 Git diff 树）。支持 DSH 0.2.x–0.3.x 的 Web 与桌面端。 |
 
 ## 目录结构
 
@@ -44,3 +44,14 @@ dsh plugin --profile web add ./packages/session-workspace-migration
 dsh plugin --profile web add @eomecon/dsh-session-workspace-migration
 dsh plugin --profile web add @eomecon/dsh-cross-project-access
 ```
+
+## 发布
+
+推送与包版本匹配的标签后，GitHub Packages 工作流会发布对应包：
+
+- `cross-project-access-v<version>` 发布 `@eomecon/dsh-cross-project-access`。
+- `v<version>` 发布 `@eomecon/dsh-session-workspace-migration`。
+
+更新说明见 [跨项目访问更新日志](packages/cross-project-access/CHANGELOG.zh.md)
+及其 [英文版本](packages/cross-project-access/CHANGELOG.md)。安装到桌面端时，
+把 `--profile web` 换成 `--profile desktop`。

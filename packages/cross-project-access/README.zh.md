@@ -2,12 +2,15 @@
 
 在会话面板的 **Environment** 行中显示会话尝试访问的当前工作区之外的项目，并提示把未注册的 Git 根目录注册为 DSH 工作区。
 
+更新日志：[CHANGELOG.zh.md](CHANGELOG.zh.md)。
+
 ## 安装
 
 从本 monorepo 安装：
 
 ```sh
 dsh plugin --profile web add ./packages/cross-project-access
+dsh plugin --profile desktop add ./packages/cross-project-access
 ```
 
 从 GitHub Packages 安装（需要具有 `read:packages` 权限的 GitHub token）：
@@ -16,6 +19,7 @@ dsh plugin --profile web add ./packages/cross-project-access
 npm config set @eomecon:registry https://npm.pkg.github.com
 npm config set //npm.pkg.github.com/:_authToken <GITHUB_TOKEN>
 dsh plugin --profile web add @eomecon/dsh-cross-project-access
+dsh plugin --profile desktop add @eomecon/dsh-cross-project-access
 ```
 
 ## 兼容性

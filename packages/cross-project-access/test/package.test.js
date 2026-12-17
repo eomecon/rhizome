@@ -54,6 +54,8 @@ test('package manifest declares the bundle, client entry, and schema dependencie
     'icon.svg',
     'README.md',
     'README.zh.md',
+    'CHANGELOG.md',
+    'CHANGELOG.zh.md',
     'client.mermaid.js',
     'LICENSE',
   ]) {
