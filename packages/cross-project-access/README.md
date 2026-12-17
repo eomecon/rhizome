@@ -86,11 +86,12 @@ and can be rebound there if it still conflicts on your browser or system.
 
 **Ctrl+`** (**Control+Backquote**) is locked to this dialog's Terminal view
 instead of creating a right Sidebar terminal tab. If the dialog terminal does
-not exist it creates the dialog's single terminal; if it already exists, the
-shortcut opens the dialog's Terminal view and reuses that terminal. The
-shortcut works even when focus is inside a terminal and does not create
-additional terminal tabs. The right Sidebar terminal feature and its other
-controls are unchanged.
+not exist it creates the dialog's single terminal. If the dialog is closed it
+opens the Terminal view; if it is open in the Files view it switches to the
+Terminal view; if it is already showing the Terminal view, pressing Ctrl+`
+again hides the dialog while keeping its terminal process. The shortcut works
+even when focus is inside a terminal and does not create additional terminal
+tabs. The right Sidebar terminal feature and its other controls are unchanged.
 
 The dialog has a project selector, root path, and refresh control in its
 header; editor tabs with a line-numbered code view on the left; and a file tree

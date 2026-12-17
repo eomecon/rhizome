@@ -4991,7 +4991,11 @@ window.__ModuleLoader__.load({
           const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
           if (typeof sessionId !== 'string' || sessionId === '') return false
           if (current.open === true && current.sessionId === sessionId) {
-            if (current.view !== 'terminal') modalStore.set({ ...current, view: 'terminal' })
+            if (current.view === 'terminal') {
+              closeProjectFiles()
+              return true
+            }
+            modalStore.set({ ...current, view: 'terminal' })
             return true
           }
           return openSessionWorkspace(sessionId, 'terminal')
