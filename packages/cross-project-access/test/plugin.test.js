@@ -4327,35 +4327,29 @@ test('ChangeReviewPanel renders loading, error, binary, oversized, and unified d
   assert.match(textOf(oversized), /files.reviewOversized/)
 })
 
-test('sidebarRight.openResource opens chat file links and change reviews in the modal, bypassing only the modal preview button', async () => {
-  const previousFetch = globalThis.fetch
-  const fetchCalls = []
-  globalThis.fetch = async (url) => {
-    fetchCalls.push(String(url))
-    if (String(url).startsWith('api/changes.summary?')) {
-      return {
-        ok: true,
-        async json() {
-          return { cwd: '/a/proj', files: [{ path: 'src/a.js', display: 'src/a.js' }] }
-        },
-      }
-    }
-    return {
-      ok: true,
-      async json() {
-        return {
-          kind: 'text', path: 'src/a.js', display: 'src/a.js',
-          before: true, after: true, coarse: false,
-          hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
-        }
-      },
-    }
-  }
+test('sidebarRight.openResource opens chat file links and routes change reviews to the Git diff tree', async () => {
   const fixture = makeApplyContext({
     provideOverlay: true,
     provideSidebar: true,
     provideFilesRemote: true,
   })
+  const forgeCalls = []
+  fixture.ctx.remote.forgePanel = {
+    async localDiff(sessionId, scope, signal) {
+      forgeCalls.push({ sessionId, scope, hasSignal: signal !== undefined })
+      return {
+        ok: true,
+        value: {
+          base: 'HEAD', omitted: 0,
+          files: [{
+            path: 'src/a.js', status: 'modified', additions: 1, deletions: 1,
+            binary: false, untracked: false, oversized: false,
+            hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
+          }],
+        },
+      }
+    },
+  }
   try {
     plugin.apply(fixture.ctx)
     const modalReg = fixture.registrations.find((entry) =>
@@ -4373,23 +4367,20 @@ test('sidebarRight.openResource opens chat file links and change reviews in the 
     assert.equal(face.openInPreview('s1', '/a/proj/src/e.js'), true)
     assert.equal(fixture.resourceCalls.open.length, 1)
     service.openResource('dsh-resource://changes-review/session/s1/7/2', { params: { index: 0 } })
-    assert.equal(face.useModal((value) => value).open, true)
-    await waitFor(() => {
-      const review = face.useChangeReview((value) => value)
-      return review.status === 'ready' && review.diffStatus === 'ready'
-    })
-    const review = face.useChangeReview((value) => value)
-    assert.equal(review.sessionId, 's1')
-    assert.equal(review.seq, 7)
-    assert.equal(review.turn, 2)
-    assert.equal(review.summary.files[0].path, 'src/a.js')
-    assert.equal(review.diff.kind, 'text')
+    modal = face.useModal((value) => value)
+    assert.equal(modal.open, true)
+    assert.equal(modal.view, 'diff')
+    assert.equal(modal.root, '/a/proj')
+    await waitFor(() => face.useGitDiff((value) => value).status === 'ready')
+    const diff = face.useGitDiff((value) => value)
+    assert.equal(diff.selectedPath, 'src/a.js')
+    assert.equal(diff.files[0].path, 'src/a.js')
+    assert.equal(face.useChangeReview((value) => value).status, 'idle')
+    assert.deepEqual(forgeCalls[0], { sessionId: 's1', scope: { kind: 'uncommitted' }, hasSignal: true })
     assert.equal(fixture.resourceCalls.open.length, 1)
-    assert.ok(fetchCalls.some((url) => url.startsWith('api/changes.summary?sessionId=s1&seq=7')))
     service.openResource('dsh-resource://plan/session/s1/plan')
     assert.equal(fixture.resourceCalls.open.length, 2)
   } finally {
-    globalThis.fetch = previousFetch
     for (const effect of fixture.effects) {
       if (effect.cleanup) effect.cleanup()
     }

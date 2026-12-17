@@ -6138,10 +6138,8 @@ window.__ModuleLoader__.load({
           if (parsed === null) return false
           const info = sessionRootInfo(parsed.sessionId)
           if (info === null) return false
-          if (!openProjectFiles(parsed.sessionId, info.root, info.title, 'files')) return false
-          const rawIndex = options && options.params ? options.params.index : undefined
-          const index = Number.isSafeInteger(rawIndex) && rawIndex >= 0 ? rawIndex : 0
-          changeReviewManager.open(parsed.sessionId, parsed.seq, parsed.turn, index)
+          if (!openProjectFiles(parsed.sessionId, info.root, info.title, 'diff')) return false
+          gitDiffManager.load(parsed.sessionId, true)
           return true
         }
         const openSidebarResourceInModal = (sessionIdValue, address, options) => {

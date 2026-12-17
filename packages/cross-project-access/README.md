@@ -72,9 +72,9 @@ Clicking a file row in the built-in workspace file tree (the Files page or the
 navigator beside a preview), or a file link in the conversation page, opens
 that file in the dialog instead of opening or activating a right Sidebar
 preview. Clicking a turn's changed-files card or a conversation diff entry
-opens that turn's change review (diff) inside the dialog as well, with a file
-selector and side-by-side two-column diff rows. Diff lines wrap by default and
-can be toggled with the **Wrap** control. The dialog's own **Open in preview** button
+opens the Git changes view (the tree-icon view with the diff tree on the right)
+inside the dialog as well, showing the current working tree changes. Diff lines
+wrap by default and can be toggled with the **Wrap** control. The dialog's own **Open in preview** button
 still opens the built-in right Sidebar preview; non-file resources such as
 plans keep opening in the Sidebar.
 
@@ -123,10 +123,7 @@ non-text files show a localized
 error with **Retry** and, when the right Sidebar is available, **Open in
 preview**. New files reuse one italic preview tab; double-click a file in the
 tree or double-click the preview tab to pin it as a dedicated tab. Switching
-projects clears the open file tabs and loads the new tree. An opened change
-review replaces the file tab area with its read-only diff view: the file
-selector lists the turn's changed files, and loading, error, binary, and
-oversized states show localized messages.
+projects clears the open file tabs and loads the new tree.
 
 The header also has a tree-icon **Git changes** view next to **Files /
 Terminal**. It reads the current working tree changes against `HEAD`
@@ -193,12 +190,6 @@ instead of files.
 - The dialog Git changes view uses DSH Forge's `uncommitted` local-diff scope
   only. It does not stage or unstage files, choose another base branch, show
   commit history, open files natively, or work without the Forge panel.
-- The dialog change review is a simplified read-only diff viewer. It reads the
-  turn's change summary and comparison routes, shows side-by-side old/new diff
-  columns with line numbers and a Wrap toggle, and does not offer the right Sidebar review's
-  native open, review comments, or local workspace changes (only conversation
-  file links and turn change reviews are redirected). Other non-file resources keep
-  their existing Sidebar behavior.
 - The dialog terminal is a single terminal in the current Session workspace;
   it cannot follow the dialog's file project selector and has no multiple tabs
   or per-project cwd. Closing the dialog hides it but keeps its process
