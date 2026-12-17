@@ -38,6 +38,10 @@ dsh plugin --profile web add ./packages/session-workspace-migration
 For Web Plugin Manager installation, pass the absolute directory of the
 specific package under `packages/`.
 
+Session workspace migration supports both DSH `0.2.2-rc.5` (Node-compatible
+release line) and `0.3.0-rc.2`/`0.3.0-rc.3`. See its package README for the
+two fork paths.
+
 Install from GitHub Packages:
 
 ```sh

@@ -8,6 +8,7 @@
  * and archives the source session.
  */
 import { randomUUID } from 'node:crypto'
+import { persistLegacyFork } from './legacy-fork.js'
 
 export const name = 'session-workspace-migration'
 
@@ -81,7 +82,17 @@ async function migrateSession(ctx, invocation, workspaceId) {
 
   const observation = await ctx.sessionQuery.observeSession(sourceId)
   try {
-    const events = await observation.data.readEvents(0, observation.cursor + 1)
+    // 0.3 exposes observation.data; 0.2.2 exposes the same committed events as
+    // observation.events and owns no ReadonlySessionData.fork().
+    const modernData = observation.data !== null && typeof observation.data === 'object'
+    const events = modernData && typeof observation.data.readEvents === 'function'
+      ? await observation.data.readEvents(0, observation.cursor + 1)
+      : Array.isArray(observation.events)
+        ? observation.events.slice(0, observation.cursor + 1)
+        : undefined
+    if (events === undefined) {
+      throw codedError('FORK_FAILED', 'could not read the source session history on this DSH version')
+    }
     let boundary = events.length > 0 ? events[events.length - 1].seq : -1
     const last = events[events.length - 1]
     if (last !== undefined && last.type === 'command/run'
@@ -103,17 +114,29 @@ async function migrateSession(ctx, invocation, workspaceId) {
     }
 
     const childId = `session-${randomUUID()}`
-    let childData
-    try {
-      childData = await observation.data.fork(childId, { at: boundary, meta })
-    } catch (error) {
-      throw codedError('FORK_FAILED', `could not create the migrated session: ${errorMessage(error)}`)
-    }
-    try {
-      await childData.flush()
-      await childData.close()
-    } catch (error) {
-      throw codedError('FORK_FAILED', `could not persist the migrated session: ${errorMessage(error)}`)
+    if (modernData && typeof observation.data.fork === 'function') {
+      let childData
+      try {
+        childData = await observation.data.fork(childId, { at: boundary, meta })
+      } catch (error) {
+        throw codedError('FORK_FAILED', `could not create the migrated session: ${errorMessage(error)}`)
+      }
+      try {
+        await childData.flush()
+        await childData.close()
+      } catch (error) {
+        throw codedError('FORK_FAILED', `could not persist the migrated session: ${errorMessage(error)}`)
+      }
+    } else {
+      try {
+        await persistLegacyFork(ctx.sessionPersistence, observation, childId, {
+          boundary,
+          targetPath: target.path,
+          preset: meta.agentPreset,
+        })
+      } catch (error) {
+        throw codedError('FORK_FAILED', `could not create the migrated session: ${errorMessage(error)}`)
+      }
     }
 
     try {

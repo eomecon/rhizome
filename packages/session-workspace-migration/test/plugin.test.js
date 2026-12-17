@@ -293,3 +293,124 @@ test('client registers overlay and session menu contribution', async () => {
   const archivedActions = menu.resolve({ sessionId: 'session-archived', displayTitle: 'Archived' })
   assert.deepEqual(archivedActions, [])
 })
+
+test('legacy observation persists a forked child through sessionPersistence.create', async () => {
+  let registered
+  const calls = { created: [], appended: [], flushed: 0, closed: 0, attached: [], archived: [] }
+  const events = [
+    { seq: 0, type: 'turn/start', time: 100, data: { turn: 1 } },
+    { seq: 1, type: 'step/start', time: 101, data: { turn: 1, step: 1 } },
+    { seq: 2, type: 'assistant/message', time: 102, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'answer' }] } } },
+    { seq: 3, type: 'step/end', time: 103, data: { turn: 1, step: 1 } },
+    { seq: 4, type: 'turn/end', time: 104, data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 5, type: 'command/run', time: 105, data: { commandId: 'cmd-1' } },
+  ]
+  const legacyObservation = {
+    cursor: 5,
+    header: { version: 4, id: 'session-source', createdAt: 50, cwd: '/tmp/source', isSeeded: false },
+    projections: { values: { agentPreset: 'standard' } },
+    events,
+    [Symbol.dispose]() {},
+  }
+  const target = {
+    id: 'ws-target',
+    title: 'Target',
+    path: '/tmp/target',
+    sessionIds: [],
+    async status() { return 'ok' },
+    async attachSession(sessionId) { calls.attached.push(sessionId) },
+  }
+  const ctx = {
+    effect(fn) { fn() },
+    commands: { register(definition) { registered = definition; return () => {} } },
+    sessionQuery: { observeSession: async () => legacyObservation },
+    sessionPersistence: {
+      async create(header, options) {
+        calls.created.push({ header, options })
+        return {
+          async append(batch) { calls.appended.push(batch) },
+          async flush() { calls.flushed += 1 },
+          async close() { calls.closed += 1 },
+        }
+      },
+    },
+    workspaceRegistry: {
+      list: () => [{ id: 'ws-source', sessionIds: ['session-source'] }],
+      get: id => id === 'ws-target' ? target : undefined,
+      archiveSession: async (sessionId, options) => { calls.archived.push({ sessionId, options }) },
+    },
+    waterfall: async (_name, _request, next) => next(),
+  }
+  hostEntry.apply(ctx)
+
+  const result = await invoke(registered, 'ws-target')
+  assert.equal(result.kind, 'success')
+  const payload = parseResult(result)
+  assert.equal(payload.ok, true)
+  assert.equal(calls.created.length, 1)
+  assert.equal(calls.created[0].header.id, payload.sessionId)
+  assert.equal(calls.created[0].header.version, 4)
+  assert.equal(calls.created[0].header.cwd, '/tmp/target')
+  assert.equal(calls.created[0].header.isSeeded, true)
+  assert.equal(calls.created[0].header.agentPreset, 'standard')
+  assert.equal(calls.created[0].header.createdAt > 0, true)
+  assert.deepEqual(calls.created[0].options, { inheritedEventCount: 5 })
+  assert.equal(calls.appended.length, 1)
+  assert.deepEqual(
+    calls.appended[0].map(event => [event.seq, event.type]),
+    [[0, 'turn/start'], [1, 'step/start'], [2, 'assistant/message'], [3, 'step/end'], [4, 'turn/end'], [5, 'session/end-seed']],
+  )
+  assert.equal(calls.flushed, 1)
+  assert.equal(calls.closed, 1)
+  assert.deepEqual(calls.attached, [payload.sessionId])
+  assert.deepEqual(calls.archived, [{ sessionId: 'session-source', options: { stopActivity: true } }])
+})
+
+test('legacy fork closes its write handle and reports persistence failure', async () => {
+  let registered
+  let closed = 0
+  let attached = 0
+  let archived = 0
+  const ctx = {
+    effect(fn) { fn() },
+    commands: { register(definition) { registered = definition; return () => {} } },
+    sessionQuery: {
+      observeSession: async () => ({
+        cursor: 0,
+        header: { version: 4, id: 'session-source', createdAt: 50, cwd: '/tmp/source', isSeeded: false },
+        projections: { values: {} },
+        events: [{ seq: 0, type: 'turn/end', time: 100, data: { turn: 1 } }],
+        [Symbol.dispose]() {},
+      }),
+    },
+    sessionPersistence: {
+      async create() {
+        return {
+          async append() { throw new Error('disk full') },
+          async flush() {},
+          async close() { closed += 1 },
+        }
+      },
+    },
+    workspaceRegistry: {
+      list: () => [{ id: 'ws-source', sessionIds: ['session-source'] }],
+      get: () => ({
+        id: 'ws-target',
+        title: 'Target',
+        path: '/tmp/target',
+        sessionIds: [],
+        async status() { return 'ok' },
+        async attachSession() { attached += 1 },
+      }),
+      archiveSession: async () => { archived += 1 },
+    },
+    waterfall: async (_name, _request, next) => next(),
+  }
+  hostEntry.apply(ctx)
+  const payload = parseResult(await invoke(registered, 'ws-target'))
+  assert.equal(payload.code, 'FORK_FAILED')
+  assert.match(payload.message, /disk full/)
+  assert.equal(closed, 1)
+  assert.equal(attached, 0)
+  assert.equal(archived, 0)
+})

@@ -35,6 +35,9 @@ dsh plugin --profile web add ./packages/session-workspace-migration
 
 通过 Web 插件管理器安装时，填写 `packages/` 下具体插件的绝对路径。
 
+会话迁移插件同时支持 DSH `0.2.2-rc.5`（Node 兼容版本线）以及
+`0.3.0-rc.2`/`0.3.0-rc.3`；两条 fork 写入路径见该插件的 README。
+
 从 GitHub Packages 安装：
 
 ```sh

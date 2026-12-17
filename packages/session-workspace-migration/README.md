@@ -26,6 +26,15 @@ Or install directly from this repository's subdirectory:
 git+https://github.com/eomecon/rhizome.git#<commit>&path:/packages/session-workspace-migration
 ```
 
+## Compatibility
+
+Supports both DSH API generations:
+
+- **0.3.0-rc.2 and newer** use `SessionObservation.data` (`readEvents()` and `fork()`).
+- **0.2.2-rc.5** exposes events directly on the observation. The plugin persists the forked child through `sessionPersistence.create()`, writes the same inherited prefix, marker, and fork closers, and closes the write handle before attaching it. This is the Node-compatible release line that still installs and runs with Node 24.14.
+
+The plugin is plain JavaScript and declares no runtime dependency on a specific DSH package. Its `engines.dsh` range is `^0.2.2-rc.5 || ^0.3.0-rc.2`.
+
 ## Usage
 
 Open the **...** menu (or the context menu) on an ordinary session row and choose **Move to another workspace**. Select a target workspace in the dialog and confirm. The plugin creates a new session in the target workspace with the full history, attaches it there, archives the original session, and opens the new session.

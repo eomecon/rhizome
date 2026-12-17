@@ -26,6 +26,15 @@ dsh plugin --profile web add ./packages/session-workspace-migration
 git+https://github.com/eomecon/rhizome.git#<commit>&path:/packages/session-workspace-migration
 ```
 
+## 兼容性
+
+同时支持两代 DSH API：
+
+- **0.3.0-rc.2 及以上**使用 `SessionObservation.data`（`readEvents()` 和 `fork()`）。
+- **0.2.2-rc.5** 的观察对象直接在 `events` 上暴露事件。插件改由 `sessionPersistence.create()` 持久化 fork 子会话，写入相同的继承前缀、继承标记和 fork 收尾事件，并在挂接目标工作区前关闭写句柄。这是仍可在 Node 24.14 上安装和运行的 Node 兼容版本线。
+
+插件是纯 JavaScript，不依赖某个特定的 DSH 运行时包。`engines.dsh` 范围为 `^0.2.2-rc.5 || ^0.3.0-rc.2`。
+
 ## 使用
 
 在普通会话行的 **...** 菜单或右键菜单中选择 **迁移到其他工作区**，在弹窗里选择目标工作区并确认。插件会在目标工作区创建一条继承完整历史的新会话，将其挂接到目标工作区，自动归档原会话，并打开新会话。
