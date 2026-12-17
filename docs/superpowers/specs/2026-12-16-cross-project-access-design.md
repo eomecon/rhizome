@@ -366,8 +366,8 @@ Client 入口返回 `{ inject, apply }`：
 
 - 弹窗顶部“文件 / 终端”视图切换旁增加树图标按钮（本地化 `aria-label`，`aria-pressed` 表示当前视图），作为第三个视图 `diff`；`modalStore.view` 支持 `files`/`terminal`/`diff`，打开弹窗默认 `files`。进入该视图时右侧边栏文件树可切换为改动文件树。
 - `apply` 创建插件级 `gitDiffManager`（`createGitDiffManager` 也通过 `__testing` 暴露）：通过可选 `ctx.remote.forgePanel.localDiff(sessionId, { kind: 'uncommitted' }, signal)` 读取当前工作树相对 `HEAD` 的改动（含未跟踪文件；`ctx.get('remote.forgePanel')` 作为测试/兼容回退），Forge 服务不可用时进入错误状态。store 包含 `sessionId`/`status`（`idle`/`loading`/`ready`/`error`）/`files`/`omitted`/`selectedPath`/`wrap`/`treeVisible`；支持加载（同一 Session 已加载时不重复请求）、文件选择、换行切换、diff 树切换、刷新和卸载/关闭清理，过期请求丢弃；刷新时若原选中文件仍存在则保留选择，否则选第一个文件。
-- 弹窗注入 `useGitDiff`/`loadGitDiff`/`refreshGitDiff`/`selectGitDiffFile`/`toggleGitDiffWrap`/`toggleGitDiffTree`；进入 `diff` 视图时按当前 Session 懒加载改动，刷新按钮在该视图调用 `refreshGitDiff`。左主区域渲染 `GitDiffPanel`：标题栏显示当前文件路径、换行按钮和 diff 树切换按钮，内容覆盖加载/错误/空/二进制/过大状态，文本改动复用 6.5 的左右两栏 diff 渲染（删除行与新增行配对、默认换行并可切换）。右侧区域在 `treeVisible` 为真时渲染 `GitDiffTree`（平铺改动文件列表，显示 A/D/R/U/M 状态字母、增删行数或 `bin`、当前选中状态，点击选择文件），为假时显示普通项目文件树；关闭弹窗清理 `gitDiffManager`。该视图只读，不提供暂存/取消暂存、基准分支选择、提交历史或原生打开；Forge 面板不可用时显示本地化错误。
-- 测试：`createGitDiffManager` 的加载/选中/换行/diff 树切换/刷新/清理/错误和过期结果丢弃；`GitDiffPanel` 的加载/错误/空/二进制/过大/两栏 diff 与换行；`GitDiffTree` 的状态字母、计数、选中和选择回调；弹窗 `diff` 视图树图标按钮、`GitDiffPanel` 和改动树/普通树切换；弹窗关闭清理；`forgePanel.localDiff` 注入与刷新。
+- 弹窗注入 `useGitDiff`/`loadGitDiff`/`refreshGitDiff`/`selectGitDiffFile`/`toggleGitDiffWrap`/`toggleGitDiffTree`；进入 `diff` 视图时按当前 Session 懒加载改动，刷新按钮在该视图调用 `refreshGitDiff`。左主区域渲染 `GitDiffPanel`：标题栏显示当前文件路径、换行按钮和 diff 树切换按钮，内容覆盖加载/错误/空/二进制/过大状态，文本改动复用 6.5 的左右两栏 diff 渲染（删除行与新增行配对、默认换行并可切换）。右侧区域在 `treeVisible` 为真时渲染 `GitDiffTree`（按路径构建层级目录树，文件夹可独立折叠并显示文件数，文件行显示 A/D/R/U/M 状态字母、增删行数或 `bin` 和当前选中状态，点击选择文件），为假时显示普通项目文件树；关闭弹窗清理 `gitDiffManager`。该视图只读，不提供暂存/取消暂存、基准分支选择、提交历史或原生打开；Forge 面板不可用时显示本地化错误。
+- 测试：`createGitDiffManager` 的加载/选中/换行/diff 树切换/刷新/清理/错误和过期结果丢弃；`GitDiffPanel` 的加载/错误/空/二进制/过大/两栏 diff 与换行；`GitDiffTree` 的状态字母、计数、选中、选择回调、层级目录树和文件夹折叠；弹窗 `diff` 视图树图标按钮、`GitDiffPanel` 和改动树/普通树切换；弹窗关闭清理；`forgePanel.localDiff` 注入与刷新。
 
 ## 7. 错误处理
 

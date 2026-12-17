@@ -832,6 +832,26 @@ window.__ModuleLoader__.load({
 }
 .dsh-cpa-diff-tree-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-cpa-diff-tree-active { background: var(--dsw-alias-bg-layer-2); }
+.dsh-cpa-diff-tree-dirrow { color: var(--dsw-alias-label-secondary); }
+.dsh-cpa-diff-tree-chevron {
+  flex: none;
+  width: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  text-align: center;
+}
+.dsh-cpa-diff-tree-dirname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-cpa-diff-tree-dircount {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
 .dsh-cpa-diff-tree-status {
   flex: none;
   width: 14px;
@@ -2494,6 +2514,7 @@ window.__ModuleLoader__.load({
         selectedPath: null,
         wrap: true,
         treeVisible: true,
+        collapsed: [],
         error: null,
       })
       let controller = null
@@ -2521,13 +2542,15 @@ window.__ModuleLoader__.load({
         const gen = ++generation
         const active = typeof AbortController === 'function' ? new AbortController() : null
         controller = active
-        const previous = current.sessionId === sessionId ? current.selectedPath : null
+        const sameSession = current.sessionId === sessionId
+        const previous = sameSession ? current.selectedPath : null
         update({
           sessionId,
           status: 'loading',
           files: [],
           omitted: 0,
           selectedPath: previous,
+          collapsed: sameSession ? current.collapsed : [],
           error: null,
         })
         const signal = active ? active.signal : undefined
@@ -2570,6 +2593,16 @@ window.__ModuleLoader__.load({
         if (state.selectedPath !== path) update({ selectedPath: path })
       }
 
+      function toggleDir(path) {
+        if (disposed || typeof path !== 'string' || path === '') return
+        const state = store.get()
+        const collapsed = Array.isArray(state.collapsed) ? state.collapsed.slice() : []
+        const index = collapsed.indexOf(path)
+        if (index >= 0) collapsed.splice(index, 1)
+        else collapsed.push(path)
+        update({ collapsed })
+      }
+
       function toggleWrap() {
         if (disposed) return
         update({ wrap: store.get().wrap !== true })
@@ -2592,7 +2625,7 @@ window.__ModuleLoader__.load({
         generation += 1
         update({
           sessionId: null, status: 'idle', files: [], omitted: 0,
-          selectedPath: null, wrap: true, treeVisible: true, error: null,
+          selectedPath: null, wrap: true, treeVisible: true, collapsed: [], error: null,
         })
       }
 
@@ -2603,7 +2636,7 @@ window.__ModuleLoader__.load({
         disposed = true
       }
 
-      return { store, load, select, toggleWrap, toggleTree, reload, clear, dispose }
+      return { store, load, select, toggleDir, toggleWrap, toggleTree, reload, clear, dispose }
     }
 
     function createChangeReviewManager(options = {}) {
@@ -4930,8 +4963,42 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dsh-cpa-review', 'data-cpa-git-diff': '' }, header, body)
     }
 
+    function buildGitDiffTree(files) {
+      const root = { dirs: new Map(), files: [], count: 0 }
+      for (const file of Array.isArray(files) ? files : []) {
+        if (!file || typeof file.path !== 'string' || file.path === '') continue
+        const parts = file.path.split('/').filter((part) => part !== '')
+        if (parts.length === 0) continue
+        let node = root
+        for (let index = 0; index < parts.length - 1; index++) {
+          const name = parts[index]
+          let dir = node.dirs.get(name)
+          if (dir === undefined) {
+            dir = {
+              name,
+              path: parts.slice(0, index + 1).join('/'),
+              dirs: new Map(),
+              files: [],
+              count: 0,
+            }
+            node.dirs.set(name, dir)
+          }
+          node = dir
+        }
+        node.files.push(file)
+      }
+      const countFiles = (node) => {
+        let total = node.files.length
+        for (const dir of node.dirs.values()) total += countFiles(dir)
+        node.count = total
+        return total
+      }
+      countFiles(root)
+      return root
+    }
+
     function GitDiffTree(props) {
-      const { state, t, onSelect } = props
+      const { state, t, onSelect, onToggleDir } = props
       const text = typeof t === 'function' ? t : (key) => key
       if (!state || state.sessionId === null) return null
       const files = Array.isArray(state.files) ? state.files : []
@@ -4945,38 +5012,75 @@ window.__ModuleLoader__.load({
       if (files.length === 0) {
         return h('div', { className: 'dsh-cpa-review-status' }, text('files.diffEmpty'))
       }
-      return h('div', {
-        className: 'dsh-cpa-diff-tree',
-        role: 'tree',
-        'aria-label': text('files.diffTree'),
-      }, ...files.map((file) => {
-        const status = file.untracked === true ? 'untracked' : file.status
-        const letter = status === 'added' ? 'A'
+      const collapsed = new Set(Array.isArray(state.collapsed) ? state.collapsed : [])
+      const root = buildGitDiffTree(files)
+      const statusOf = (file) => file.untracked === true ? 'untracked' : file.status
+      const badgeOf = (file) => {
+        const status = statusOf(file)
+        return status === 'added' ? 'A'
           : status === 'deleted' ? 'D'
             : status === 'renamed' ? 'R'
               : status === 'untracked' ? 'U'
                 : 'M'
-        const statusClass = status === 'added' || status === 'untracked' ? 'added'
+      }
+      const badgeClassOf = (file) => {
+        const status = statusOf(file)
+        return status === 'added' || status === 'untracked' ? 'added'
           : status === 'deleted' ? 'deleted'
             : status === 'renamed' ? 'renamed' : 'modified'
-        return h('button', {
-          key: file.path,
-          type: 'button',
-          role: 'treeitem',
-          className: 'dsh-cpa-diff-tree-row' + (state.selectedPath === file.path ? ' dsh-cpa-diff-tree-active' : ''),
-          title: file.path,
-          'aria-selected': state.selectedPath === file.path,
-          onClick: () => { if (typeof onSelect === 'function') onSelect(file.path) },
-        },
-          h('span', { className: 'dsh-cpa-diff-tree-status dsh-cpa-diff-tree-' + statusClass }, letter),
-          h('span', { className: 'dsh-cpa-diff-tree-path' }, file.path),
-          file.binary === true
-            ? h('span', { className: 'dsh-cpa-diff-tree-counts' }, 'bin')
-            : h('span', { className: 'dsh-cpa-diff-tree-counts' },
-              h('span', { className: 'dsh-cpa-diff-tree-added' }, '+' + String(file.additions ?? 0)),
-              ' ',
-              h('span', { className: 'dsh-cpa-diff-tree-deleted' }, '−' + String(file.deletions ?? 0))))
-      }))
+      }
+      const fileRow = (file, depth) => h('button', {
+        key: 'file-' + file.path,
+        type: 'button',
+        role: 'treeitem',
+        className: 'dsh-cpa-diff-tree-row' + (state.selectedPath === file.path ? ' dsh-cpa-diff-tree-active' : ''),
+        title: file.path,
+        'aria-selected': state.selectedPath === file.path,
+        style: { paddingLeft: (8 + depth * 14) + 'px' },
+        onClick: () => { if (typeof onSelect === 'function') onSelect(file.path) },
+      },
+        h('span', { className: 'dsh-cpa-diff-tree-status dsh-cpa-diff-tree-' + badgeClassOf(file) }, badgeOf(file)),
+        h('span', { className: 'dsh-cpa-diff-tree-path' }, file.path.split('/').filter(Boolean).pop() || file.path),
+        file.binary === true
+          ? h('span', { className: 'dsh-cpa-diff-tree-counts' }, 'bin')
+          : h('span', { className: 'dsh-cpa-diff-tree-counts' },
+            h('span', { className: 'dsh-cpa-diff-tree-added' }, '+' + String(file.additions ?? 0)),
+            ' ',
+            h('span', { className: 'dsh-cpa-diff-tree-deleted' }, '−' + String(file.deletions ?? 0))))
+      const renderNode = (node, depth) => {
+        const children = []
+        const dirs = Array.from(node.dirs.values()).sort((a, b) =>
+          a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+        for (const dir of dirs) {
+          const isCollapsed = collapsed.has(dir.path)
+          const rows = [
+            h('button', {
+              key: 'dir-row-' + dir.path,
+              type: 'button',
+              role: 'treeitem',
+              className: 'dsh-cpa-diff-tree-row dsh-cpa-diff-tree-dirrow',
+              'aria-expanded': !isCollapsed,
+              title: dir.path,
+              style: { paddingLeft: (8 + depth * 14) + 'px' },
+              onClick: () => { if (typeof onToggleDir === 'function') onToggleDir(dir.path) },
+            },
+              h('span', { className: 'dsh-cpa-diff-tree-chevron' }, isCollapsed ? '▸' : '▾'),
+              h('span', { className: 'dsh-cpa-diff-tree-dirname' }, dir.name + '/'),
+              h('span', { className: 'dsh-cpa-diff-tree-dircount' }, String(dir.count))),
+          ]
+          if (!isCollapsed) rows.push(...renderNode(dir, depth + 1))
+          children.push(h('div', { key: 'dir-' + dir.path }, ...rows))
+        }
+        const orderedFiles = node.files.slice().sort((a, b) =>
+          a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+        for (const file of orderedFiles) children.push(fileRow(file, depth))
+        return children
+      }
+      return h('div', {
+        className: 'dsh-cpa-diff-tree',
+        role: 'tree',
+        'aria-label': text('files.diffTree'),
+      }, ...renderNode(root, 0))
     }
 
     function ProjectFilesTerminal(props) {
@@ -5075,6 +5179,7 @@ window.__ModuleLoader__.load({
         loadGitDiff,
         refreshGitDiff,
         selectGitDiffFile,
+        toggleGitDiffDir,
         toggleGitDiffWrap,
         toggleGitDiffTree,
       } = props
@@ -5520,6 +5625,7 @@ window.__ModuleLoader__.load({
                       state: gitDiffState,
                       t,
                       onSelect: selectGitDiffFile,
+                      onToggleDir: toggleGitDiffDir,
                     })
                     : treeContent))))))
     }
@@ -5648,6 +5754,7 @@ window.__ModuleLoader__.load({
       ChangeReviewPanel,
       GitDiffPanel,
       GitDiffTree,
+      buildGitDiffTree,
       splitReviewHunkRows,
       ProjectFilesGuideCard,
       FilesProjectSwitcher,
@@ -6360,6 +6467,7 @@ window.__ModuleLoader__.load({
               loadGitDiff: (sessionId) => gitDiffManager.load(sessionId, false),
               refreshGitDiff: () => gitDiffManager.reload(),
               selectGitDiffFile: (path) => gitDiffManager.select(path),
+              toggleGitDiffDir: (path) => gitDiffManager.toggleDir(path),
               toggleGitDiffWrap: () => gitDiffManager.toggleWrap(),
               toggleGitDiffTree: () => gitDiffManager.toggleTree(),
               setTerminalActive: (sessionId) => terminalCoordinator.setActive(sessionId),

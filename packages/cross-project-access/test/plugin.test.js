@@ -4468,6 +4468,10 @@ test('git diff manager loads local changes, selects files, toggles wrap/tree, re
   assert.equal(manager.store.get().selectedPath, 'src/b.js')
   manager.toggleWrap()
   assert.equal(manager.store.get().wrap, false)
+  manager.toggleDir('src')
+  assert.deepEqual(manager.store.get().collapsed, ['src'])
+  manager.toggleDir('src')
+  assert.deepEqual(manager.store.get().collapsed, [])
   manager.toggleTree()
   assert.equal(manager.store.get().treeVisible, false)
   manager.toggleTree()
@@ -4480,6 +4484,7 @@ test('git diff manager loads local changes, selects files, toggles wrap/tree, re
   assert.equal(manager.store.get().status, 'idle')
   assert.equal(manager.store.get().wrap, true)
   assert.equal(manager.store.get().treeVisible, true)
+  assert.deepEqual(manager.store.get().collapsed, [])
   fail = true
   manager.load('s1')
   await waitFor(() => manager.store.get().status === 'error')
@@ -4535,15 +4540,28 @@ test('GitDiffTree lists changed files with statuses, counts, and selection', () 
       { path: 'src/bin.dat', status: 'modified', additions: 0, deletions: 0, binary: true, untracked: false, hunks: [] },
     ],
   }
-  const element = T.GitDiffTree({ state, t: tf, onSelect: (path) => selected.push(path) })
-  assert.equal(findNodes(element, (node) => node.props && node.props.role === 'treeitem').length, 4)
+  const toggled = []
+  const element = T.GitDiffTree({
+    state, t: tf, onSelect: (path) => selected.push(path), onToggleDir: (path) => toggled.push(path),
+  })
+  assert.equal(findNodes(element, (node) => node.props && node.props.role === 'treeitem').length, 5)
   assert.match(textOf(element), /\+2/)
   assert.match(textOf(element), /−1/)
   assert.match(textOf(element), /bin/)
   assert.equal(findNodes(element, (node) => node.props && node.props['aria-selected'] === true).length, 1)
-  const buttons = findNodes(element, (node) => node.type === 'button')
-  buttons[1].props.onClick()
+  const dirRow = findNodes(element, (node) => node.type === 'button' && node.props.title === 'src')[0]
+  assert.equal(dirRow.props['aria-expanded'], true)
+  dirRow.props.onClick()
+  assert.deepEqual(toggled, ['src'])
+  const bButton = findNodes(element, (node) => node.type === 'button' && node.props.title === 'src/b.js')[0]
+  bButton.props.onClick()
   assert.deepEqual(selected, ['src/b.js'])
+  const collapsed = T.GitDiffTree({
+    state: { ...state, collapsed: ['src'] }, t: tf, onSelect: () => {}, onToggleDir: () => {},
+  })
+  assert.match(textOf(collapsed), /src\//)
+  assert.doesNotMatch(textOf(collapsed), /a\.js/)
+  assert.equal(findNodes(collapsed, (node) => node.type === 'button' && node.props.title === 'src')[0].props['aria-expanded'], false)
   const loading = T.GitDiffTree({ state: { ...state, status: 'loading' }, t: tf })
   assert.match(textOf(loading), /files.diffLoading/)
   const empty = T.GitDiffTree({ state: { ...state, files: [], selectedPath: null }, t: tf })
@@ -4565,7 +4583,8 @@ test('ProjectFilesModal renders the git diff view and toggles the changed-files 
     transport: { status: 'ready' },
     useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
     useGitDiff: (selector) => selector(gitDiff),
-    loadGitDiff() {}, refreshGitDiff() {}, selectGitDiffFile() {}, toggleGitDiffWrap() {}, toggleGitDiffTree() {},
+    loadGitDiff() {}, refreshGitDiff() {}, selectGitDiffFile() {}, toggleGitDiffDir() {},
+    toggleGitDiffWrap() {}, toggleGitDiffTree() {},
     view: 'diff',
     t: tf,
     openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, openFile() {}, closeFile() {},
@@ -4630,9 +4649,35 @@ test('apply loads local git changes for the diff view through forgePanel.localDi
     assert.equal(face.useGitDiff((value) => value).wrap, false)
     face.toggleGitDiffTree()
     assert.equal(face.useGitDiff((value) => value).treeVisible, false)
+    face.toggleGitDiffDir('src')
+    assert.deepEqual(face.useGitDiff((value) => value).collapsed, ['src'])
   } finally {
     for (const effect of fixture.effects) {
       if (effect.cleanup) effect.cleanup()
     }
   }
+})
+
+test('GitDiffTree groups nested paths into folders with counts and collapses them', () => {
+  const state = {
+    sessionId: 's1', status: 'ready', omitted: 0, selectedPath: null, wrap: true, treeVisible: true,
+    collapsed: [], error: null,
+    files: [
+      { path: 'README.md', status: 'modified', additions: 1, deletions: 0, binary: false, untracked: false, hunks: [] },
+      { path: 'src/a.js', status: 'modified', additions: 2, deletions: 1, binary: false, untracked: false, hunks: [] },
+      { path: 'src/nested/b.js', status: 'added', additions: 3, deletions: 0, binary: false, untracked: false, hunks: [] },
+    ],
+  }
+  const toggled = []
+  const tree = T.buildGitDiffTree(state.files)
+  assert.equal(tree.count, 3)
+  assert.equal(tree.dirs.get('src').count, 2)
+  assert.equal(tree.dirs.get('src').dirs.get('nested').count, 1)
+  const element = T.GitDiffTree({ state, t: tf, onSelect() {}, onToggleDir: (path) => toggled.push(path) })
+  assert.equal(findNodes(element, (node) => node.props && node.props.role === 'treeitem').length, 5)
+  const src = findNodes(element, (node) => node.type === 'button' && node.props.title === 'src')[0]
+  assert.equal(src.props['aria-expanded'], true)
+  assert.match(textOf(element), /nested\//)
+  src.props.onClick()
+  assert.deepEqual(toggled, ['src'])
 })

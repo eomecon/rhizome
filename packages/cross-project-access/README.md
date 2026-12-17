@@ -132,8 +132,9 @@ The header also has a tree-icon **Git changes** view next to **Files /
 Terminal**. It reads the current working tree changes against `HEAD`
 (including untracked files) from DSH's Forge local-changes API when available:
 the left side shows the selected changed file as a side-by-side diff with
-wrapping by default, and the right side lists changed files with status letters
-and line counts. A tree button in the diff header toggles between the
+wrapping by default, and the right side shows a collapsible folder tree of
+changed files with status letters, file counts, and line counts. Folders expand
+or collapse independently. A tree button in the diff header toggles between the
 changed-files tree and the normal project file tree; clicking a changed file
 selects it, and refresh reloads the Git changes. Unavailable, empty, binary,
 oversized, and error states show localized messages.
@@ -191,8 +192,7 @@ instead of files.
   unchanged.
 - The dialog Git changes view uses DSH Forge's `uncommitted` local-diff scope
   only. It does not stage or unstage files, choose another base branch, show
-  commit history, open files natively, or work without the Forge panel. Its
-  changed-files list is flat rather than hierarchical.
+  commit history, open files natively, or work without the Forge panel.
 - The dialog change review is a simplified read-only diff viewer. It reads the
   turn's change summary and comparison routes, shows side-by-side old/new diff
   columns with line numbers and a Wrap toggle, and does not offer the right Sidebar review's
