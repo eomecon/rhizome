@@ -5693,7 +5693,15 @@ window.__ModuleLoader__.load({
               : undefined
             const panel = direct || (typeof ctx.get === 'function' ? ctx.get('remote.forgePanel') : undefined)
             if (!panel || typeof panel.localDiff !== 'function') throw new Error('git-diff-unavailable')
-            return panel.localDiff(sessionId, { kind: 'uncommitted' }, signal)
+            const result = await panel.localDiff(sessionId, { kind: 'uncommitted' }, signal)
+            if (result && typeof result === 'object' && 'ok' in result) {
+              if (result.ok !== true) {
+                throw new Error(result.error && typeof result.error.code === 'string'
+                  ? result.error.code : 'git-diff-failed')
+              }
+              return result.value
+            }
+            return result
           },
         })
         ctx.effect(() => () => { gitDiffManager.dispose() }, 'cross-project-access.git-diff')

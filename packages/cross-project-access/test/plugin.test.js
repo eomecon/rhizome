@@ -4581,12 +4581,15 @@ test('apply loads local git changes for the diff view through forgePanel.localDi
     async localDiff(sessionId, scope, signal) {
       calls.push({ sessionId, scope, hasSignal: signal !== undefined })
       return {
-        base: 'HEAD', omitted: 0,
-        files: [{
-          path: 'src/a.js', status: 'modified', additions: 1, deletions: 1,
-          binary: false, untracked: false, oversized: false,
-          hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
-        }],
+        ok: true,
+        value: {
+          base: 'HEAD', omitted: 0,
+          files: [{
+            path: 'src/a.js', status: 'modified', additions: 1, deletions: 1,
+            binary: false, untracked: false, oversized: false,
+            hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
+          }],
+        },
       }
     },
   }
