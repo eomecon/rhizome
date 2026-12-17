@@ -4217,3 +4217,182 @@ test('workspace tab openResourceIn opens file resources in the dialog and forwar
     }
   }
 })
+
+test('parseChangeReviewAddress decodes changes-review resources and rejects malformed addresses', () => {
+  assert.deepEqual(T.parseChangeReviewAddress('dsh-resource://changes-review/session/s1/12/3'), {
+    sessionId: 's1', seq: 12, turn: 3,
+  })
+  assert.deepEqual(T.parseChangeReviewAddress('dsh-resource://changes-review/session/s%201/0/1?x=1'), {
+    sessionId: 's 1', seq: 0, turn: 1,
+  })
+  assert.equal(T.parseChangeReviewAddress('dsh-resource://changes-review/session/s1/12'), null)
+  assert.equal(T.parseChangeReviewAddress('dsh-resource://changes-review/session/s1/x/3'), null)
+  assert.equal(T.parseChangeReviewAddress('dsh-resource://changes-review/session/s1/12/0'), null)
+  assert.equal(T.parseChangeReviewAddress('dsh-resource://changes-review/session/%E0%A4%A/1/2'), null)
+  assert.equal(T.parseChangeReviewAddress('dsh-resource://file/session/s1/a'), null)
+  assert.equal(T.parseChangeReviewAddress(null), null)
+})
+
+test('change review manager loads summary and diff, switches files, reloads, and reports errors', async () => {
+  const calls = []
+  let fail = false
+  const manager = T.createChangeReviewManager({
+    fetchJson: async (url) => {
+      calls.push(url)
+      if (fail) throw new Error('network failed')
+      if (url.startsWith('changes.summary?')) {
+        return { cwd: '/a/proj', files: [{ path: 'a.js', display: 'a.js' }, { path: 'b.js', display: 'b.js' }] }
+      }
+      const params = new URL(url, 'https://example.test/').searchParams
+      const index = Number(params.get('index'))
+      return {
+        kind: 'text', path: index === 0 ? 'a.js' : 'b.js', display: index === 0 ? 'a.js' : 'b.js',
+        before: true, after: true, coarse: false,
+        hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old' + index, '+new' + index] }],
+      }
+    },
+  })
+  manager.open('s1', 5, 2, 0)
+  await waitFor(() => manager.store.get().diffStatus === 'ready')
+  assert.equal(manager.store.get().status, 'ready')
+  assert.equal(manager.store.get().summary.files.length, 2)
+  assert.equal(calls[0], 'changes.summary?sessionId=s1&seq=5')
+  assert.equal(calls[1], 'changes.diff?sessionId=s1&seq=5&index=0')
+  manager.select(1)
+  await waitFor(() => manager.store.get().index === 1 && manager.store.get().diffStatus === 'ready')
+  assert.equal(calls[calls.length - 1], 'changes.diff?sessionId=s1&seq=5&index=1')
+  assert.match(manager.store.get().diff.hunks[0].lines[1], /new1/)
+  manager.reload()
+  await waitFor(() => manager.store.get().diffStatus === 'ready')
+  assert.equal(calls[calls.length - 2], 'changes.summary?sessionId=s1&seq=5')
+  manager.close()
+  assert.equal(manager.store.get().status, 'idle')
+  fail = true
+  manager.open('s1', 5, 2, 0)
+  await waitFor(() => manager.store.get().status === 'error')
+  assert.equal(manager.store.get().diffStatus, 'idle')
+  manager.dispose()
+})
+
+test('ChangeReviewPanel renders loading, error, binary, oversized, and unified diff rows', () => {
+  const base = {
+    sessionId: 's1', seq: 5, turn: 2, index: 0,
+    summary: { files: [{ path: 'a.js', display: 'a.js' }, { path: 'b.js', display: 'b.js' }] },
+    status: 'ready', diffStatus: 'ready',
+    diff: {
+      kind: 'text', path: 'a.js', display: 'a.js',
+      hunks: [{ oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: [' context', '-old', '+new'] }],
+    },
+  }
+  const element = T.ChangeReviewPanel({ state: base, t: tf, onSelect() {}, onClose() {} })
+  assert.ok(findNodes(element, (node) => node.props && node.props['data-cpa-review'] !== undefined).length === 1)
+  assert.match(textOf(element), /files.reviewTitle/)
+  assert.match(textOf(element), /@@ -3,2 \+3,2 @@/)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-line dsh-cpa-diff-add').length, 1)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-line dsh-cpa-diff-del').length, 1)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-diff-line').length, 1)
+  assert.match(textOf(element), /new/)
+  const loading = T.ChangeReviewPanel({ state: { ...base, status: 'loading' }, t: tf })
+  assert.match(textOf(loading), /files.reviewLoading/)
+  const error = T.ChangeReviewPanel({ state: { ...base, diffStatus: 'error' }, t: tf })
+  assert.match(textOf(error), /files.reviewError/)
+  const binary = T.ChangeReviewPanel({ state: { ...base, diff: { kind: 'binary' } }, t: tf })
+  assert.match(textOf(binary), /files.reviewBinary/)
+  const oversized = T.ChangeReviewPanel({ state: { ...base, diff: { kind: 'oversized' } }, t: tf })
+  assert.match(textOf(oversized), /files.reviewOversized/)
+})
+
+test('sidebarRight.openResource opens chat file links and change reviews in the modal, bypassing only the modal preview button', async () => {
+  const previousFetch = globalThis.fetch
+  const fetchCalls = []
+  globalThis.fetch = async (url) => {
+    fetchCalls.push(String(url))
+    if (String(url).startsWith('changes.summary?')) {
+      return {
+        ok: true,
+        async json() {
+          return { cwd: '/a/proj', files: [{ path: 'src/a.js', display: 'src/a.js' }] }
+        },
+      }
+    }
+    return {
+      ok: true,
+      async json() {
+        return {
+          kind: 'text', path: 'src/a.js', display: 'src/a.js',
+          before: true, after: true, coarse: false,
+          hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }],
+        }
+      },
+    }
+  }
+  const fixture = makeApplyContext({
+    provideOverlay: true,
+    provideSidebar: true,
+    provideFilesRemote: true,
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
+    assert.ok(modalReg)
+    const face = modalReg.definition.inject()
+    await waitFor(() => face.useFilesTransport((value) => value).status === 'ready')
+    const service = fixture.remotes.sidebarRight
+    service.openResource(T.sessionFileAddress('s1', '/a/proj/src/e.js'))
+    let modal = face.useModal((value) => value)
+    assert.equal(modal.open, true)
+    assert.equal(modal.root, '/a/proj')
+    assert.equal(face.useViewer('s1', (value) => value).activePath, '/a/proj/src/e.js')
+    assert.equal(fixture.resourceCalls.open.length, 0)
+    assert.equal(face.openInPreview('s1', '/a/proj/src/e.js'), true)
+    assert.equal(fixture.resourceCalls.open.length, 1)
+    service.openResource('dsh-resource://changes-review/session/s1/7/2', { params: { index: 0 } })
+    assert.equal(face.useModal((value) => value).open, true)
+    await waitFor(() => {
+      const review = face.useChangeReview((value) => value)
+      return review.status === 'ready' && review.diffStatus === 'ready'
+    })
+    const review = face.useChangeReview((value) => value)
+    assert.equal(review.sessionId, 's1')
+    assert.equal(review.seq, 7)
+    assert.equal(review.turn, 2)
+    assert.equal(review.summary.files[0].path, 'src/a.js')
+    assert.equal(review.diff.kind, 'text')
+    assert.equal(fixture.resourceCalls.open.length, 1)
+    assert.ok(fetchCalls.some((url) => url.startsWith('changes.summary?sessionId=s1&seq=7')))
+    service.openResource('dsh-resource://plan/session/s1/plan')
+    assert.equal(fixture.resourceCalls.open.length, 2)
+  } finally {
+    globalThis.fetch = previousFetch
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
+  }
+})
+
+test('ProjectFilesModal renders an active change review instead of the file editor', () => {
+  const review = {
+    sessionId: 's1', seq: 5, turn: 2, index: 0, status: 'ready', diffStatus: 'ready',
+    summary: { files: [{ path: 'a.js', display: 'a.js' }] },
+    diff: { kind: 'text', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }] },
+  }
+  const element = T.ProjectFilesModal({
+    state: { open: true, sessionId: 's1', root: '/a/proj', title: 'Proj', view: 'files' },
+    treeState: { root: '/a/proj', title: 'Proj', entries: [], directories: {}, expanded: [], error: null },
+    viewerState: { sessionId: 's1', tabs: [], activePath: null, files: {}, wrap: false },
+    transport: { status: 'ready' },
+    useProjects: (sessionId, selector) => selector({ registered: [], git: [], home: '/home/u' }),
+    useChangeReview: (selector) => selector(review),
+    closeChangeReview() {},
+    selectChangeReviewIndex() {},
+    t: tf,
+    openProject() {}, close() {}, refresh() {}, toggleDirectory() {}, openFile() {}, closeFile() {},
+    setActiveFile() {}, loadMoreFile() {}, reloadFile() {}, setWrap() {}, setMarkdownSource() {},
+    openInPreview() {}, canOpenPreview() { return false; },
+    renderFactorySlot() { return null },
+  })
+  assert.equal(findNodes(element, (node) => node.type === T.ChangeReviewPanel).length, 1)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-editor').length, 0)
+  assert.equal(findNodes(element, (node) => node.props && node.props.className === 'dsh-cpa-ide-explorer').length, 1)
+})

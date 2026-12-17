@@ -84,6 +84,13 @@ window.__ModuleLoader__.load({
       'files.mermaidLoading': '正在渲染图表…',
       'files.mermaidError': 'Mermaid 图表渲染失败。',
       'files.mermaidLabel': 'Mermaid 图表',
+      'files.reviewTitle': '本轮改动',
+      'files.reviewLoading': '正在读取改动…',
+      'files.reviewError': '无法读取改动。',
+      'files.reviewBinary': '二进制文件，无法显示改动。',
+      'files.reviewOversized': '文件过大，无法显示改动。',
+      'files.reviewSelect': '选择改动文件',
+      'files.reviewBack': '返回文件',
     }
 
     const en = {
@@ -153,6 +160,13 @@ window.__ModuleLoader__.load({
       'files.mermaidLoading': 'Rendering diagram…',
       'files.mermaidError': 'Mermaid diagram rendering failed.',
       'files.mermaidLabel': 'Mermaid diagram',
+      'files.reviewTitle': 'Turn changes',
+      'files.reviewLoading': 'Loading changes…',
+      'files.reviewError': 'Could not load changes.',
+      'files.reviewBinary': 'Binary file; changes cannot be shown.',
+      'files.reviewOversized': 'File too large; changes cannot be shown.',
+      'files.reviewSelect': 'Choose changed file',
+      'files.reviewBack': 'Back to files',
     }
 
     const CSS = `
@@ -757,6 +771,97 @@ window.__ModuleLoader__.load({
 }
 .dsh-cpa-mermaid-loading { color: var(--dsw-alias-label-tertiary); font-size: 13px; }
 .dsh-cpa-mermaid-error { color: var(--dsw-alias-state-error-primary); font-size: 13px; }
+.dsh-cpa-ide-review {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.dsh-cpa-review {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.dsh-cpa-review-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-cpa-review-title {
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-cpa-review-select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+}
+.dsh-cpa-review-status {
+  padding: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 13px;
+}
+.dsh-cpa-review-error { color: var(--dsw-alias-state-error-primary); }
+.dsh-cpa-review-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 20px;
+}
+.dsh-cpa-diff-hunk-header {
+  padding: 0 12px;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-layer-1);
+  white-space: pre;
+}
+.dsh-cpa-diff-line {
+  display: flex;
+  min-width: max-content;
+  white-space: pre;
+}
+.dsh-cpa-diff-num {
+  flex: none;
+  width: 46px;
+  padding: 0 8px;
+  border-right: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+  text-align: right;
+  user-select: none;
+}
+.dsh-cpa-diff-marker {
+  flex: none;
+  width: 18px;
+  text-align: center;
+  user-select: none;
+}
+.dsh-cpa-diff-text { flex: 1; padding-right: 16px; }
+.dsh-cpa-diff-add { background: var(--dsw-alias-file-diff-added-bg); }
+.dsh-cpa-diff-del { background: var(--dsw-alias-file-diff-deleted-bg); }
+.dsh-cpa-diff-add .dsh-cpa-diff-num { background: var(--dsw-alias-file-diff-added-gutter); }
+.dsh-cpa-diff-del .dsh-cpa-diff-num { background: var(--dsw-alias-file-diff-deleted-gutter); }
 .dsh-cpa-sr-only {
   position: absolute;
   width: 1px;
@@ -1462,6 +1567,27 @@ window.__ModuleLoader__.load({
           }
         }
         return null
+      } catch {
+        return null
+      }
+    }
+
+    function parseChangeReviewAddress(value) {
+      if (typeof value !== 'string') return null
+      const end = value.search(/[?#]/)
+      const address = end === -1 ? value : value.slice(0, end)
+      const prefix = 'dsh-resource://changes-review/session/'
+      if (!address.startsWith(prefix)) return null
+      const parts = address.slice(prefix.length).split('/')
+      if (parts.length !== 3) return null
+      const [session, seqText, turnText] = parts
+      if (session === '' || !/^\d+$/u.test(seqText) || !/^[1-9]\d*$/u.test(turnText)) return null
+      try {
+        return {
+          sessionId: decodeURIComponent(session),
+          seq: Number(seqText),
+          turn: Number(turnText),
+        }
       } catch {
         return null
       }
@@ -2231,6 +2357,152 @@ window.__ModuleLoader__.load({
       const key = keys[code]
       if (key !== undefined) return typeof t === 'function' ? t(key) : key
       return typeof t === 'function' ? t('files.loadFailed') : 'Unable to read this file.'
+    }
+
+    function createChangeReviewManager(options = {}) {
+      const fetchJson = options.fetchJson
+      const store = createStore({
+        sessionId: null,
+        seq: null,
+        turn: null,
+        index: 0,
+        summary: null,
+        status: 'idle',
+        diff: null,
+        diffStatus: 'idle',
+      })
+      let controller = null
+      let generation = 0
+      let disposed = false
+
+      function abort() {
+        if (controller !== null) {
+          try { controller.abort() } catch {}
+          controller = null
+        }
+      }
+
+      function update(patch) {
+        if (disposed) return
+        store.set({ ...store.get(), ...patch })
+      }
+
+      function summaryUrl(sessionId, seq) {
+        return 'changes.summary?' + new URLSearchParams({ sessionId, seq: String(seq) }).toString()
+      }
+
+      function diffUrl(sessionId, seq, index) {
+        return 'changes.diff?' + new URLSearchParams({
+          sessionId, seq: String(seq), index: String(index),
+        }).toString()
+      }
+
+      async function request(url, signal) {
+        if (typeof fetchJson !== 'function') throw new Error('review-unavailable')
+        const value = await fetchJson(url, signal)
+        if (!value || typeof value !== 'object') throw new Error('review-invalid')
+        return value
+      }
+
+      function assertSummary(value) {
+        if (!value || typeof value !== 'object' || !Array.isArray(value.files)) {
+          throw new Error('review-invalid')
+        }
+      }
+
+      function assertDiff(value) {
+        if (!value || typeof value !== 'object') throw new Error('review-invalid')
+        if (value.kind === 'binary' || value.kind === 'oversized') return
+        if (value.kind !== 'text' || !Array.isArray(value.hunks)) throw new Error('review-invalid')
+        for (const hunk of value.hunks) {
+          if (!hunk || typeof hunk !== 'object' || !Array.isArray(hunk.lines)) {
+            throw new Error('review-invalid')
+          }
+        }
+      }
+
+      function open(sessionId, seq, turn, index) {
+        if (disposed || typeof sessionId !== 'string' || sessionId === ''
+          || !Number.isSafeInteger(seq) || seq < 0 || !Number.isSafeInteger(turn) || turn < 1) return
+        abort()
+        const gen = ++generation
+        const requested = Number.isSafeInteger(index) && index >= 0 ? index : 0
+        const active = typeof AbortController === 'function' ? new AbortController() : null
+        controller = active
+        update({
+          sessionId, seq, turn, index: requested, summary: null, status: 'loading', diff: null, diffStatus: 'idle',
+        })
+        const signal = active ? active.signal : undefined
+        void (async () => {
+          try {
+            const summary = await request(summaryUrl(sessionId, seq), signal)
+            if (disposed || gen !== generation) return
+            assertSummary(summary)
+            const files = summary.files
+            const selected = requested < files.length ? requested : 0
+            update({ summary, index: selected, status: 'ready', diff: null, diffStatus: 'loading' })
+            const diff = await request(diffUrl(sessionId, seq, selected), signal)
+            if (disposed || gen !== generation) return
+            assertDiff(diff)
+            update({ diff, diffStatus: 'ready' })
+          } catch {
+            if (disposed || gen !== generation) return
+            if (store.get().summary === null) update({ status: 'error', diffStatus: 'idle' })
+            else update({ diffStatus: 'error' })
+          }
+        })()
+      }
+
+      function select(index) {
+        if (disposed) return
+        const state = store.get()
+        if (state.sessionId === null || state.seq === null || state.summary === null) return
+        const files = Array.isArray(state.summary.files) ? state.summary.files : []
+        if (!Number.isSafeInteger(index) || index < 0 || index >= files.length) return
+        if (state.index === index && state.diffStatus !== 'error') return
+        abort()
+        const gen = ++generation
+        const active = typeof AbortController === 'function' ? new AbortController() : null
+        controller = active
+        update({ index, diff: null, diffStatus: 'loading' })
+        const signal = active ? active.signal : undefined
+        void (async () => {
+          try {
+            const diff = await request(diffUrl(state.sessionId, state.seq, index), signal)
+            if (disposed || gen !== generation) return
+            assertDiff(diff)
+            update({ diff, diffStatus: 'ready' })
+          } catch {
+            if (disposed || gen !== generation) return
+            update({ diffStatus: 'error' })
+          }
+        })()
+      }
+
+      function reload() {
+        const state = store.get()
+        if (state.sessionId === null) return
+        open(state.sessionId, state.seq, state.turn, state.index)
+      }
+
+      function close() {
+        if (disposed) return
+        abort()
+        generation += 1
+        update({
+          sessionId: null, seq: null, turn: null, index: 0,
+          summary: null, status: 'idle', diff: null, diffStatus: 'idle',
+        })
+      }
+
+      function dispose() {
+        if (disposed) return
+        abort()
+        generation += 1
+        disposed = true
+      }
+
+      return { store, open, select, reload, close, dispose }
     }
 
     function createProjectFileViewerManager(options = {}) {
@@ -4182,6 +4454,105 @@ window.__ModuleLoader__.load({
       return blocks
     }
 
+    function ChangeReviewPanel(props) {
+      const { state, t, onSelect, onClose } = props
+      if (!state || state.status === 'idle') return null
+      const text = typeof t === 'function' ? t : (key) => key
+      const summary = state.summary
+      const files = summary && Array.isArray(summary.files) ? summary.files : []
+      const current = files[state.index]
+      const header = h('div', { className: 'dsh-cpa-review-header' },
+        h('span', { className: 'dsh-cpa-review-title' }, text('files.reviewTitle')),
+        files.length > 0
+          ? h('select', {
+            className: 'dsh-cpa-review-select',
+            'aria-label': text('files.reviewSelect'),
+            value: String(state.index),
+            onChange: (event) => {
+              const value = event && event.target ? Number(event.target.value) : 0
+              if (typeof onSelect === 'function' && Number.isSafeInteger(value)) onSelect(value)
+            },
+          }, ...files.map((file, index) => {
+            const label = file && (file.display || file.path) ? (file.display || file.path) : '#' + (index + 1)
+            return h('option', { key: index, value: String(index) }, label)
+          }))
+          : current && (current.display || current.path)
+            ? h('span', { className: 'dsh-cpa-review-title' }, current.display || current.path)
+            : null,
+        h('button', {
+          type: 'button',
+          className: 'dsh-cpa-ide-tool',
+          onClick: () => { if (typeof onClose === 'function') onClose() },
+        }, text('files.reviewBack')))
+      let body
+      if (state.status === 'loading') {
+        body = h('div', { className: 'dsh-cpa-review-status', role: 'status' }, text('files.reviewLoading'))
+      } else if (state.status === 'error') {
+        body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
+          text('files.reviewError'))
+      } else if (state.diffStatus === 'loading' || state.diffStatus === 'idle') {
+        body = h('div', { className: 'dsh-cpa-review-status', role: 'status' }, text('files.reviewLoading'))
+      } else if (state.diffStatus === 'error') {
+        body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
+          text('files.reviewError'))
+      } else if (!state.diff) {
+        body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
+          text('files.reviewError'))
+      } else if (state.diff.kind === 'binary') {
+        body = h('div', { className: 'dsh-cpa-review-status' }, text('files.reviewBinary'))
+      } else if (state.diff.kind === 'oversized') {
+        body = h('div', { className: 'dsh-cpa-review-status' }, text('files.reviewOversized'))
+      } else if (state.diff.kind === 'text' && Array.isArray(state.diff.hunks)) {
+        const rows = []
+        for (let hunkIndex = 0; hunkIndex < state.diff.hunks.length; hunkIndex++) {
+          const hunk = state.diff.hunks[hunkIndex] || {}
+          const oldStart = Number.isFinite(hunk.oldStart) ? hunk.oldStart : 0
+          const oldLines = Number.isFinite(hunk.oldLines) ? hunk.oldLines : 0
+          const newStart = Number.isFinite(hunk.newStart) ? hunk.newStart : 0
+          const newLines = Number.isFinite(hunk.newLines) ? hunk.newLines : 0
+          rows.push(h('div', {
+            key: 'hunk-' + hunkIndex, className: 'dsh-cpa-diff-hunk-header',
+          }, '@@ -' + oldStart + ',' + oldLines + ' +' + newStart + ',' + newLines + ' @@'))
+          const lines = Array.isArray(hunk.lines) ? hunk.lines : []
+          let oldNo = oldStart
+          let newNo = newStart
+          for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+            const line = typeof lines[lineIndex] === 'string' ? lines[lineIndex] : String(lines[lineIndex] ?? '')
+            const marker = line.charAt(0)
+            let oldCell = ''
+            let newCell = ''
+            if (marker === '+') {
+              newCell = String(newNo)
+              newNo += 1
+            } else if (marker === '-') {
+              oldCell = String(oldNo)
+              oldNo += 1
+            } else {
+              oldCell = String(oldNo)
+              newCell = String(newNo)
+              oldNo += 1
+              newNo += 1
+            }
+            const cls = marker === '+' ? ' dsh-cpa-diff-add'
+              : (marker === '-' ? ' dsh-cpa-diff-del' : '')
+            rows.push(h('div', {
+              key: 'line-' + hunkIndex + '-' + lineIndex,
+              className: 'dsh-cpa-diff-line' + cls,
+            },
+              h('span', { className: 'dsh-cpa-diff-num' }, oldCell),
+              h('span', { className: 'dsh-cpa-diff-num' }, newCell),
+              h('span', { className: 'dsh-cpa-diff-marker' }, marker === '' ? ' ' : marker),
+              h('span', { className: 'dsh-cpa-diff-text' }, line.slice(1) || ' ')))
+          }
+        }
+        body = h('div', { className: 'dsh-cpa-review-body' }, ...rows)
+      } else {
+        body = h('div', { className: 'dsh-cpa-review-status dsh-cpa-review-error', role: 'alert' },
+          text('files.reviewError'))
+      }
+      return h('div', { className: 'dsh-cpa-review', 'data-cpa-review': '' }, header, body)
+    }
+
     function ProjectFilesTerminal(props) {
       const { model, component, theme, t, restart } = props
       const [, forceRender] = React.useState(0)
@@ -4270,6 +4641,9 @@ window.__ModuleLoader__.load({
         terminalT,
         getTerminalComponent,
         renderMermaidSvg,
+        useChangeReview,
+        closeChangeReview,
+        selectChangeReviewIndex,
       } = props
       const sessionId = state.sessionId
       const snapshot = typeof useProjects === 'function' ? useProjects(sessionId, (value) => value) : {}
@@ -4288,6 +4662,9 @@ window.__ModuleLoader__.load({
         && themeSnapshot.active.colorScheme === 'dark' ? 'dark' : 'default'
       const terminalText = typeof terminalT === 'function' ? terminalT() : null
       const terminalComponent = typeof getTerminalComponent === 'function' ? getTerminalComponent() : null
+      const reviewState = typeof useChangeReview === 'function' ? useChangeReview((value) => value) : null
+      const reviewActive = reviewState !== null && reviewState !== undefined
+        && reviewState.sessionId === sessionId && reviewState.status !== 'idle'
       const setTerminalActiveRef = React.useRef(setTerminalActive)
       setTerminalActiveRef.current = setTerminalActive
       React.useEffect(() => {
@@ -4520,7 +4897,9 @@ window.__ModuleLoader__.load({
             'aria-modal': 'true',
             'aria-label': t('files.title'),
             'aria-busy': transportStatus === 'loading' || treeLoading
-              || (activeFile !== null && activeFile !== undefined && activeFile.loading === true),
+              || (activeFile !== null && activeFile !== undefined && activeFile.loading === true)
+              || (reviewActive && (reviewState.status === 'loading'
+                || reviewState.diffStatus === 'loading' || reviewState.diffStatus === 'idle')),
             tabIndex: -1,
             ref: dialogRef,
           },
@@ -4585,7 +4964,16 @@ window.__ModuleLoader__.load({
                     h('div', { key: 'hint', className: 'dsh-cpa-terminal-hint' }, t('files.terminalHint')),
                     terminalContent)
                   : null,
-                view === 'files' && tabs.length > 0
+                view === 'files' && reviewActive
+                  ? h('div', { key: 'review', className: 'dsh-cpa-ide-review' },
+                    h(ChangeReviewPanel, {
+                      state: reviewState,
+                      t,
+                      onSelect: selectChangeReviewIndex,
+                      onClose: closeChangeReview,
+                    }))
+                  : null,
+                view === 'files' && !reviewActive && tabs.length > 0
                   ? h('div', { key: 'tabs', className: 'dsh-cpa-ide-tabs' },
                   h('div', { key: 'tablist', className: 'dsh-cpa-ide-tablist' },
                     ...tabs.map((path) => {
@@ -4629,7 +5017,7 @@ window.__ModuleLoader__.load({
                       }, t('files.wrap'))
                       : null))
                   : null,
-                view === 'files' && activeFile !== null && activeFile !== undefined
+                view === 'files' && !reviewActive && activeFile !== null && activeFile !== undefined
                   ? h('div', { key: 'filebar', className: 'dsh-cpa-ide-filebar' },
                     h('span', { className: 'dsh-cpa-ide-filepath', title: activeFile.path }, activeFile.path),
                     activeIsMarkdown
@@ -4653,7 +5041,7 @@ window.__ModuleLoader__.load({
                       }, t('files.openPreview'))
                       : null)
                   : null,
-                view === 'files'
+                view === 'files' && !reviewActive
                   ? h('div', { key: 'editor', className: 'dsh-cpa-ide-editor' }, editor)
                   : null),
               h('aside', { key: 'explorer', className: 'dsh-cpa-ide-explorer' },
@@ -4744,6 +5132,7 @@ window.__ModuleLoader__.load({
       createSuppressionManager,
       sessionFileAddress,
       parseWorkspaceFileAddress,
+      parseChangeReviewAddress,
       isWorkspaceFilesPrefix,
       isWorkspaceFilesCommand,
       workspaceTreeFileClick,
@@ -4757,6 +5146,7 @@ window.__ModuleLoader__.load({
       projectFilesTabKey,
       createProjectFilesManager,
       createProjectFileViewerManager,
+      createChangeReviewManager,
       fileErrorText,
       languageOfFile,
       languageOfFence,
@@ -4778,6 +5168,7 @@ window.__ModuleLoader__.load({
       ProjectFilesModalHost,
       ProjectFilesModal,
       ProjectFilesTerminal,
+      ChangeReviewPanel,
       ProjectFilesGuideCard,
       FilesProjectSwitcher,
     }
@@ -4827,6 +5218,16 @@ window.__ModuleLoader__.load({
         }
         const viewerManager = createProjectFileViewerManager({ read: readProjectFile, t })
         const modalStore = createStore({ open: false, sessionId: null, root: null, title: '', view: 'files' })
+        const changeReviewManager = createChangeReviewManager({
+          fetchJson: async (url, signal) => {
+            if (typeof fetch !== 'function') throw new Error('review-fetch-unavailable')
+            const response = await fetch(url, { signal })
+            if (!response || response.ok === false) throw new Error('review-fetch-failed')
+            return response.json()
+          },
+        })
+        ctx.effect(() => () => { changeReviewManager.dispose() }, 'cross-project-access.change-review')
+        let bypassModalOpenResource = false
         ctx.effect(() => {
           const remote = ctx.remote
           if (!remote || typeof remote.$mount !== 'function') {
@@ -4964,11 +5365,14 @@ window.__ModuleLoader__.load({
             ? sidebarRight.mounted.getSnapshot()
             : undefined
           if (mounted !== undefined && mounted !== sessionId) return false
+          bypassModalOpenResource = true
           try {
             sidebarRight.openResource(sessionFileAddress(sessionId, path))
             return true
           } catch {
             return false
+          } finally {
+            bypassModalOpenResource = false
           }
         }
         const openProjectFiles = (sessionId, root, name, view = 'files') => {
@@ -4982,6 +5386,7 @@ window.__ModuleLoader__.load({
             title,
             view: view === 'terminal' ? 'terminal' : 'files',
           })
+          changeReviewManager.close()
           viewerManager.reset(sessionId)
           projectFilesManager.open(sessionId, 'modal', root, title)
           return true
@@ -5057,6 +5462,7 @@ window.__ModuleLoader__.load({
           if (current.open === true && current.sessionId === sessionId
             && typeof current.root === 'string' && pathKey(current.root) === pathKey(root)) {
             if (current.view !== 'files') modalStore.set({ ...current, view: 'files' })
+            changeReviewManager.close()
             viewerManager.openFile(sessionId, path, baseName(path))
             return true
           }
@@ -5088,24 +5494,55 @@ window.__ModuleLoader__.load({
           if (filePath === '') return false
           return openWorkspaceFileInModal(filePath, info.root, sessionId)
         }
+        const openChangeReviewInModal = (address, options) => {
+          const parsed = parseChangeReviewAddress(address)
+          if (parsed === null) return false
+          const info = sessionRootInfo(parsed.sessionId)
+          if (info === null) return false
+          if (!openProjectFiles(parsed.sessionId, info.root, info.title, 'files')) return false
+          const rawIndex = options && options.params ? options.params.index : undefined
+          const index = Number.isSafeInteger(rawIndex) && rawIndex >= 0 ? rawIndex : 0
+          changeReviewManager.open(parsed.sessionId, parsed.seq, parsed.turn, index)
+          return true
+        }
+        const openSidebarResourceInModal = (sessionIdValue, address, options) => {
+          if (openChangeReviewInModal(address, options)) return true
+          if (openWorkspaceFileAddressInModal(sessionIdValue, address)) return true
+          return false
+        }
         if (typeof ctx.inject === 'function') {
           ctx.inject(['sidebarRight'], (scope) => {
             const bind = () => {
               const sidebar = scope && scope.sidebarRight !== undefined ? scope.sidebarRight : sidebarRightOf()
-              if (!sidebar || typeof sidebar.openResourceIn !== 'function') return () => {}
-              const original = sidebar.openResourceIn
-              const wrapper = function openResourceInModalWrapper(targetSessionId, address, options) {
-                if (openWorkspaceFileAddressInModal(targetSessionId, address)) return undefined
-                return original.apply(this, arguments)
+              if (!sidebar) return () => {}
+              const originalOpen = typeof sidebar.openResource === 'function' ? sidebar.openResource : null
+              const originalOpenIn = typeof sidebar.openResourceIn === 'function' ? sidebar.openResourceIn : null
+              const openWrapper = originalOpen === null ? null : function openResourceModalWrapper(address, options) {
+                if (!bypassModalOpenResource && openSidebarResourceInModal(null, address, options)) return undefined
+                return originalOpen.apply(this, arguments)
+              }
+              const openInWrapper = originalOpenIn === null ? null : function openResourceInModalWrapper(targetSessionId, address, options) {
+                if (openSidebarResourceInModal(targetSessionId, address, options)) return undefined
+                return originalOpenIn.apply(this, arguments)
               }
               try {
-                sidebar.openResourceIn = wrapper
+                if (openWrapper !== null) sidebar.openResource = openWrapper
+                if (openInWrapper !== null) sidebar.openResourceIn = openInWrapper
               } catch {
+                if (openWrapper !== null && sidebar.openResource === openWrapper) {
+                  try { sidebar.openResource = originalOpen } catch {}
+                }
+                if (openInWrapper !== null && sidebar.openResourceIn === openInWrapper) {
+                  try { sidebar.openResourceIn = originalOpenIn } catch {}
+                }
                 return () => {}
               }
               return () => {
-                if (sidebar.openResourceIn === wrapper) {
-                  try { sidebar.openResourceIn = original } catch {}
+                if (openWrapper !== null && sidebar.openResource === openWrapper) {
+                  try { sidebar.openResource = originalOpen } catch {}
+                }
+                if (openInWrapper !== null && sidebar.openResourceIn === openInWrapper) {
+                  try { sidebar.openResourceIn = originalOpenIn } catch {}
                 }
               }
             }
@@ -5306,12 +5743,15 @@ window.__ModuleLoader__.load({
           const current = modalStore.get()
           modalStore.set({ ...current, open: false, view: 'files' })
           viewerManager.clear()
+          changeReviewManager.close()
         }
         const refreshProjectFiles = () => {
           const current = modalStore.get()
           if (!current.open || current.sessionId === null) return
           projectFilesManager.refresh(current.sessionId, 'modal')
           viewerManager.reloadActive()
+          const review = changeReviewManager.store.get()
+          if (review.sessionId !== null) changeReviewManager.reload()
         }
         const toggleProjectDirectory = (path, expanded) => {
           const current = modalStore.get()
@@ -5321,6 +5761,7 @@ window.__ModuleLoader__.load({
         const openModalFile = (path, name) => {
           const current = modalStore.get()
           if (current.sessionId === null) return
+          changeReviewManager.close()
           viewerManager.openFile(current.sessionId, path, name)
         }
         ctx.slots.inject('sidebar.right.tab.files.actions', () => ctx.slots.register({
@@ -5378,6 +5819,9 @@ window.__ModuleLoader__.load({
               useProjects: (sessionId, selector) => useSessionProjects(sessionId, selector),
               useFilesTransport: (selector) => useStore(filesTransport, selector),
               useModalTerminal: (selector) => useStore(terminalCoordinator.store, selector),
+              useChangeReview: (selector) => useStore(changeReviewManager.store, selector),
+              closeChangeReview: () => changeReviewManager.close(),
+              selectChangeReviewIndex: (index) => changeReviewManager.select(index),
               setTerminalActive: (sessionId) => terminalCoordinator.setActive(sessionId),
               closeTerminal: () => terminalCoordinator.close(),
               restartTerminal: () => terminalCoordinator.restart(),
