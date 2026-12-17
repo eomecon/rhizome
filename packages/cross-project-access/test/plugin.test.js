@@ -1994,12 +1994,19 @@ function makeApplyContext(options = {}) {
       }
     },
   }
+  const resourceCalls = { open: [], openIn: [] }
   const sidebarRight = {
     mounted: { getSnapshot: () => options.mountedSession ?? 's1' },
     openTabs: snapshotStore(sidebarTabs),
     openTab(kind, tabOptions) {
       openedTabs.push({ kind, options: tabOptions })
       return true
+    },
+    openResource(address, tabOptions) {
+      resourceCalls.open.push({ address, options: tabOptions })
+    },
+    openResourceIn(sessionId, address, tabOptions) {
+      resourceCalls.openIn.push({ sessionId, address, options: tabOptions })
     },
   }
   if (provideTheme) {
@@ -2081,8 +2088,7 @@ function makeApplyContext(options = {}) {
         if (provideConfigForms && !deferConfigForms) invokeConfigForms()
         return () => {}
       }
-      if (provideSidebar && Array.isArray(services)
-        && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
+      if (provideSidebar && Array.isArray(services) && services.includes('sidebarRight')) {
         callback({ ...ctx, sidebarRight, sidebarRightTabs })
       }
       if (provideShortcuts && Array.isArray(services) && services.includes('shortcuts')) {
@@ -2120,7 +2126,7 @@ function makeApplyContext(options = {}) {
   return {
     ctx, registrations, locales, effects, sessionsList, workspacesList, remotes, form, configFormsCalls,
     tabTypes, openedTabs, remoteContributions,
-    shortcuts, terminalCalls, terminalViews, slotListeners,
+    shortcuts, terminalCalls, terminalViews, slotListeners, resourceCalls,
     setTerminalSlotComponent(component) {
       slotEntries = slotEntries.filter((entry) => entry.options.key !== '@deepseek-ai/dsh-client-ui-sidebar-terminal')
       if (component !== null && component !== undefined) {
@@ -4148,5 +4154,66 @@ test('ProjectFilesModal unmount keeps the terminal process alive and only clears
   } finally {
     captured.stop()
     doc.restore()
+  }
+})
+
+test('parseWorkspaceFileAddress decodes session/absolute file resources and rejects others', () => {
+  assert.deepEqual(T.parseWorkspaceFileAddress(T.sessionFileAddress('s1', '/a/proj/a.txt')), {
+    scope: 'session', sessionId: 's1', path: '/a/proj/a.txt',
+  })
+  assert.deepEqual(T.parseWorkspaceFileAddress('dsh-resource://file/absolute/home/u/a.txt'), {
+    scope: 'absolute', path: '/home/u/a.txt',
+  })
+  assert.deepEqual(T.parseWorkspaceFileAddress('dsh-resource://file/absolute/C:/x/y.txt'), {
+    scope: 'absolute', path: 'C:/x/y.txt',
+  })
+  assert.deepEqual(T.parseWorkspaceFileAddress('dsh-resource://file/absolute//server/share/a.txt'), {
+    scope: 'absolute', path: '//server/share/a.txt',
+  })
+  assert.equal(T.parseWorkspaceFileAddress('dsh-resource://plan/session/s1/x'), null)
+  assert.equal(T.parseWorkspaceFileAddress('dsh-resource://file/session/s1'), null)
+  assert.equal(T.parseWorkspaceFileAddress('dsh-resource://file/session/s1/%E0%A4%A'), null)
+  assert.equal(T.parseWorkspaceFileAddress(null), null)
+})
+
+test('workspace tab openResourceIn opens file resources in the dialog and forwards other resources', async () => {
+  const fixture = makeApplyContext({
+    provideOverlay: true,
+    provideSidebar: true,
+    provideFilesRemote: true,
+  })
+  try {
+    plugin.apply(fixture.ctx)
+    const modalReg = fixture.registrations.find((entry) =>
+      entry.definition.name === 'shell.overlay' && entry.definition.id === 'cross-project-access.files-modal')
+    assert.ok(modalReg)
+    const face = modalReg.definition.inject()
+    await waitFor(() => face.useFilesTransport((value) => value).status === 'ready')
+    const service = fixture.remotes.sidebarRight
+    assert.notEqual(service.openResourceIn, undefined)
+    service.openResourceIn('s1', T.sessionFileAddress('s1', '/a/proj/src/b.js'))
+    let modal = face.useModal((value) => value)
+    assert.equal(modal.open, true)
+    assert.equal(modal.sessionId, 's1')
+    assert.equal(modal.root, '/a/proj')
+    assert.equal(modal.view, 'files')
+    let viewer = face.useViewer('s1', (value) => value)
+    assert.deepEqual(viewer.tabs, ['/a/proj/src/b.js'])
+    assert.equal(viewer.activePath, '/a/proj/src/b.js')
+    assert.equal(fixture.resourceCalls.openIn.length, 0)
+    service.openResourceIn('s1', 'dsh-resource://plan/session/s1/plan')
+    assert.equal(fixture.resourceCalls.openIn.length, 1)
+    service.openResourceIn('s1', T.sessionFileAddress('s1', 'src/c.js'))
+    viewer = face.useViewer('s1', (value) => value)
+    assert.equal(viewer.activePath, '/a/proj/src/c.js')
+    assert.equal(fixture.resourceCalls.openIn.length, 1)
+    service.openResourceIn('s1', 'dsh-resource://file/absolute/a/proj/src/d.js')
+    viewer = face.useViewer('s1', (value) => value)
+    assert.equal(viewer.activePath, '/a/proj/src/d.js')
+    assert.equal(fixture.resourceCalls.openIn.length, 1)
+  } finally {
+    for (const effect of fixture.effects) {
+      if (effect.cleanup) effect.cleanup()
+    }
   }
 })

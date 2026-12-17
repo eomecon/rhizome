@@ -1434,6 +1434,39 @@ window.__ModuleLoader__.load({
         + normalized.split('/').map(encode).join('/')
     }
 
+    function parseWorkspaceFileAddress(value) {
+      if (typeof value !== 'string' || !value.startsWith('dsh-resource://file/')) return null
+      const end = value.search(/[?#]/)
+      const body = value.slice('dsh-resource://file/'.length, end === -1 ? undefined : end)
+      const segments = body.split('/')
+      const scope = segments.shift()
+      try {
+        if (scope === 'session') {
+          const id = segments.shift()
+          if (id === undefined || id === '' || segments.length === 0) return null
+          return {
+            scope,
+            sessionId: decodeURIComponent(id),
+            path: segments.map(decodeURIComponent).join('/'),
+          }
+        }
+        if (scope === 'absolute') {
+          if (segments.length === 0) return null
+          const unc = segments[0] === '' && segments.length > 1
+          const rest = (unc ? segments.slice(1) : segments).map(decodeURIComponent)
+          if (rest.length === 0 || rest[0] === '') return null
+          return {
+            scope,
+            path: unc ? '//' + rest.join('/')
+              : (/^[A-Za-z]:$/.test(rest[0]) ? rest.join('/') : '/' + rest.join('/')),
+          }
+        }
+        return null
+      } catch {
+        return null
+      }
+    }
+
     function isWorkspaceFilesPrefix(event) {
       if (!event || event.defaultPrevented === true || event.isComposing === true) return false
       if (event.repeat === true) return false
@@ -4710,6 +4743,7 @@ window.__ModuleLoader__.load({
       normalizeSuppressed,
       createSuppressionManager,
       sessionFileAddress,
+      parseWorkspaceFileAddress,
       isWorkspaceFilesPrefix,
       isWorkspaceFilesCommand,
       workspaceTreeFileClick,
@@ -5002,14 +5036,16 @@ window.__ModuleLoader__.load({
           if (typeof sessionId !== 'string' || sessionId === '') return false
           return openSessionWorkspace(sessionId)
         }
-        const openWorkspaceFileInModal = (pathValue, rootValue) => {
+        const openWorkspaceFileInModal = (pathValue, rootValue, sessionOverride) => {
           const sidebarRight = sidebarRightOf()
           const mounted = sidebarRight && sidebarRight.mounted
             && typeof sidebarRight.mounted.getSnapshot === 'function'
             ? sidebarRight.mounted.getSnapshot()
             : undefined
           const current = modalStore.get()
-          const sessionId = typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId
+          const sessionId = typeof sessionOverride === 'string' && sessionOverride !== ''
+            ? sessionOverride
+            : (typeof mounted === 'string' && mounted !== '' ? mounted : current.sessionId)
           if (typeof sessionId !== 'string' || sessionId === '') return false
           const path = treePath(typeof pathValue === 'string' ? pathValue : '')
           if (path === '') return false
@@ -5018,9 +5054,67 @@ window.__ModuleLoader__.load({
           if (root === '' && info !== null) root = info.root
           if (root === '' || !isWithin(root, path)) return false
           const title = info !== null && pathKey(info.root) === pathKey(root) ? info.title : baseName(root)
+          if (current.open === true && current.sessionId === sessionId
+            && typeof current.root === 'string' && pathKey(current.root) === pathKey(root)) {
+            if (current.view !== 'files') modalStore.set({ ...current, view: 'files' })
+            viewerManager.openFile(sessionId, path, baseName(path))
+            return true
+          }
           if (!openProjectFiles(sessionId, root, title)) return false
           viewerManager.openFile(sessionId, path, baseName(path))
           return true
+        }
+        const openWorkspaceFileAddressInModal = (sessionIdValue, address) => {
+          const parsed = parseWorkspaceFileAddress(address)
+          if (parsed === null) return false
+          const sidebarRight = sidebarRightOf()
+          const mounted = sidebarRight && sidebarRight.mounted
+            && typeof sidebarRight.mounted.getSnapshot === 'function'
+            ? sidebarRight.mounted.getSnapshot()
+            : undefined
+          const fallback = typeof mounted === 'string' && mounted !== '' ? mounted : modalStore.get().sessionId
+          const sessionId = parsed.scope === 'session'
+            ? parsed.sessionId
+            : (typeof sessionIdValue === 'string' && sessionIdValue !== '' ? sessionIdValue : fallback)
+          if (typeof sessionId !== 'string' || sessionId === '') return false
+          const info = sessionRootInfo(sessionId)
+          if (info === null) return false
+          let filePath = parsed.path
+          if (typeof filePath !== 'string' || filePath === '') return false
+          if (!/^[/\\]/u.test(filePath) && !/^[A-Za-z]:[/\\]/u.test(filePath)) {
+            filePath = childTreePath(info.root, filePath)
+          }
+          filePath = treePath(filePath)
+          if (filePath === '') return false
+          return openWorkspaceFileInModal(filePath, info.root, sessionId)
+        }
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['sidebarRight'], (scope) => {
+            const bind = () => {
+              const sidebar = scope && scope.sidebarRight !== undefined ? scope.sidebarRight : sidebarRightOf()
+              if (!sidebar || typeof sidebar.openResourceIn !== 'function') return () => {}
+              const original = sidebar.openResourceIn
+              const wrapper = function openResourceInModalWrapper(targetSessionId, address, options) {
+                if (openWorkspaceFileAddressInModal(targetSessionId, address)) return undefined
+                return original.apply(this, arguments)
+              }
+              try {
+                sidebar.openResourceIn = wrapper
+              } catch {
+                return () => {}
+              }
+              return () => {
+                if (sidebar.openResourceIn === wrapper) {
+                  try { sidebar.openResourceIn = original } catch {}
+                }
+              }
+            }
+            if (scope && typeof scope.effect === 'function') {
+              scope.effect(bind, 'cross-project-access.files-open-resource')
+            } else {
+              bind()
+            }
+          })
         }
         const openTerminalForCurrentSession = () => {
           const current = modalStore.get()
