@@ -4240,7 +4240,7 @@ test('change review manager loads summary and diff, switches files, reloads, and
     fetchJson: async (url) => {
       calls.push(url)
       if (fail) throw new Error('network failed')
-      if (url.startsWith('changes.summary?')) {
+      if (url.startsWith('api/changes.summary?')) {
         return { cwd: '/a/proj', files: [{ path: 'a.js', display: 'a.js' }, { path: 'b.js', display: 'b.js' }] }
       }
       const params = new URL(url, 'https://example.test/').searchParams
@@ -4256,15 +4256,15 @@ test('change review manager loads summary and diff, switches files, reloads, and
   await waitFor(() => manager.store.get().diffStatus === 'ready')
   assert.equal(manager.store.get().status, 'ready')
   assert.equal(manager.store.get().summary.files.length, 2)
-  assert.equal(calls[0], 'changes.summary?sessionId=s1&seq=5')
-  assert.equal(calls[1], 'changes.diff?sessionId=s1&seq=5&index=0')
+  assert.equal(calls[0], 'api/changes.summary?sessionId=s1&seq=5')
+  assert.equal(calls[1], 'api/changes.diff?sessionId=s1&seq=5&index=0')
   manager.select(1)
   await waitFor(() => manager.store.get().index === 1 && manager.store.get().diffStatus === 'ready')
-  assert.equal(calls[calls.length - 1], 'changes.diff?sessionId=s1&seq=5&index=1')
+  assert.equal(calls[calls.length - 1], 'api/changes.diff?sessionId=s1&seq=5&index=1')
   assert.match(manager.store.get().diff.hunks[0].lines[1], /new1/)
   manager.reload()
   await waitFor(() => manager.store.get().diffStatus === 'ready')
-  assert.equal(calls[calls.length - 2], 'changes.summary?sessionId=s1&seq=5')
+  assert.equal(calls[calls.length - 2], 'api/changes.summary?sessionId=s1&seq=5')
   manager.close()
   assert.equal(manager.store.get().status, 'idle')
   fail = true
@@ -4307,7 +4307,7 @@ test('sidebarRight.openResource opens chat file links and change reviews in the 
   const fetchCalls = []
   globalThis.fetch = async (url) => {
     fetchCalls.push(String(url))
-    if (String(url).startsWith('changes.summary?')) {
+    if (String(url).startsWith('api/changes.summary?')) {
       return {
         ok: true,
         async json() {
@@ -4360,7 +4360,7 @@ test('sidebarRight.openResource opens chat file links and change reviews in the 
     assert.equal(review.summary.files[0].path, 'src/a.js')
     assert.equal(review.diff.kind, 'text')
     assert.equal(fixture.resourceCalls.open.length, 1)
-    assert.ok(fetchCalls.some((url) => url.startsWith('changes.summary?sessionId=s1&seq=7')))
+    assert.ok(fetchCalls.some((url) => url.startsWith('api/changes.summary?sessionId=s1&seq=7')))
     service.openResource('dsh-resource://plan/session/s1/plan')
     assert.equal(fixture.resourceCalls.open.length, 2)
   } finally {

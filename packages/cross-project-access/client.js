@@ -2388,11 +2388,11 @@ window.__ModuleLoader__.load({
       }
 
       function summaryUrl(sessionId, seq) {
-        return 'changes.summary?' + new URLSearchParams({ sessionId, seq: String(seq) }).toString()
+        return 'api/changes.summary?' + new URLSearchParams({ sessionId, seq: String(seq) }).toString()
       }
 
       function diffUrl(sessionId, seq, index) {
-        return 'changes.diff?' + new URLSearchParams({
+        return 'api/changes.diff?' + new URLSearchParams({
           sessionId, seq: String(seq), index: String(index),
         }).toString()
       }
