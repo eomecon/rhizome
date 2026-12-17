@@ -5732,15 +5732,20 @@ window.__ModuleLoader__.load({
         }
         const gitDiffManager = createGitDiffManager({
           loadDiff: async (sessionId, signal) => {
-            const direct = ctx.remote && ctx.remote.forgePanel
-              && typeof ctx.remote.forgePanel.localDiff === 'function'
-              ? ctx.remote.forgePanel
-              : undefined
-            let lookedUp = null
-            if (typeof ctx.get === 'function') {
-              try { lookedUp = ctx.get('remote.forgePanel') } catch { lookedUp = null }
+            let panel = forgePanelService
+            if (!panel) {
+              try {
+                if (ctx.remote && ctx.remote.forgePanel
+                  && typeof ctx.remote.forgePanel.localDiff === 'function') {
+                  panel = ctx.remote.forgePanel
+                }
+              } catch {
+                panel = null
+              }
             }
-            const panel = forgePanelService || direct || lookedUp
+            if (!panel && typeof ctx.get === 'function') {
+              try { panel = ctx.get('remote.forgePanel') } catch { panel = null }
+            }
             if (!panel || typeof panel.localDiff !== 'function') throw new Error('git-diff-unavailable')
             const result = await panel.localDiff(sessionId, { kind: 'uncommitted' }, signal)
             if (result && typeof result === 'object' && 'ok' in result) {
